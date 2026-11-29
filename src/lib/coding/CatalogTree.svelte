@@ -41,6 +41,8 @@
     onaddbelow,
     /** request deletion of the device `id` (parent confirms) */
     ondelete,
+    /** click on a row's count: the page opens that code's marked passages */
+    onshowcodes,
   }: {
     catalog: CatalogView[];
     /** per-node counts keyed by catalog id; null falls back to the server count on each node */
@@ -57,6 +59,7 @@
     onadd?: (id: string) => void;
     onaddbelow?: (id: string) => void;
     ondelete?: (id: string) => void;
+    onshowcodes?: (id: string) => void;
   } = $props();
 
   /** the device currently dragged by its grip (null between drags) */
@@ -88,7 +91,9 @@
     if (!el) return null;
     const r = el.getBoundingClientRect();
     const p = (pointerY - r.top) / Math.max(r.height, 1);
-    return p < 0.2 ? "before" : p > 0.8 ? "after" : "inside";
+    // quarter bands: the before/after zones of two neighbouring rows meet at the
+    // boundary and together span half a row — exactly as wide as the inside zone
+    return p < 0.25 ? "before" : p > 0.75 ? "after" : "inside";
   }
 
   /**
@@ -202,6 +207,7 @@
         {onadd}
         {onaddbelow}
         {ondelete}
+        {onshowcodes}
       />
       {#if n.canExpand && n.expanded}
         <div {...tree.group} transition:slide={{ duration: 180 }}>
@@ -251,8 +257,12 @@
     padding-left: 1rem;
     margin-left: 0.4rem;
   }
-  /* the DragOverlay copy of the dragged row, following the cursor */
+  /* the DragOverlay copy of the dragged row, following the cursor.
+     Kept in the DOM but invisible (issue #13 follow-up): dnd-kit measures the
+     overlay for its collision detection, so removing it outright would change
+     which row is the drop target — opacity 0 hides it and keeps behavior */
   .qdrag {
+    opacity: 0;
     display: flex;
     align-items: baseline;
     gap: 0.4rem;

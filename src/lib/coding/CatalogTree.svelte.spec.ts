@@ -213,6 +213,22 @@ describe("CatalogTree.svelte", () => {
     expect(onpick).not.toHaveBeenCalled();
   });
 
+  it("clicking a row's count opens the code's passages without arming the row", async () => {
+    const onshowcodes = vi.fn();
+    const onpick = vi.fn();
+    render(CatalogTree, {
+      catalog: catalog(),
+      counts: new Map([[CHILD_ID, 2]]),
+      onshowcodes,
+      onpick,
+    });
+
+    await expect.poll(() => countText("Zitat")).toBe("2");
+    await page.getByRole("button", { name: "show marked passages for Zitat" }).click();
+    expect(onshowcodes).toHaveBeenCalledWith(CHILD_ID);
+    expect(onpick).not.toHaveBeenCalled();
+  });
+
   it("renames a row inline through its context menu and commits name + tag", async () => {
     const onedit = vi.fn();
     const onpick = vi.fn();
@@ -221,6 +237,15 @@ describe("CatalogTree.svelte", () => {
     // the row's context menu carries Rename (right-click the row itself)
     await expect.poll(itemCount).toBe(3);
     await openRename("Zitat");
+
+    // issue #14: the name input takes focus with the whole old name selected,
+    // so typing replaces it right away
+    await expect
+      .poll(() => {
+        const el = document.activeElement as HTMLInputElement | null;
+        return el?.getAttribute("aria-label") === "Name Zitat" && el.selectionStart === 0 && el.selectionEnd === 5;
+      })
+      .toBe(true);
 
     // the open editor commits BOTH inputs on Enter; the row click armed nothing
     const name = page.getByRole("textbox", { name: "name Zitat" });

@@ -30,6 +30,8 @@
     ondelete,
     onpick,
     onhover,
+    /** click on the row's count: open the code's marked passages with text context */
+    onshowcodes,
   }: {
     n: CatalogRowNode;
     /** per-node counts keyed by catalog id; null falls back to the server count on each node */
@@ -51,6 +53,7 @@
     /** called with the device id when the row is clicked */
     onpick?: (id: string) => void;
     onhover?: (id: string | null) => void;
+    onshowcodes?: (id: string) => void;
   } = $props();
 
   // getters, so the entity follows the (keyed, effectively stable) props
@@ -96,6 +99,19 @@
     renaming = true;
     renameTag = n.item.tag ?? "";
     renameName = n.item.name;
+  }
+  /**
+   * Focus the name input when Rename opens, with the old name selected so typing replaces it.
+   * Deferred a frame on purpose: the Bits context menu hands focus back to whatever element was
+   * focused before the menu opened (the catalog's `New code` button in the app) right after the
+   * Rename item's handler returns — focusing immediately would get bounced off the input and its
+   * blur commit would close the editor before the user sees it.
+   */
+  function focusName(node: HTMLInputElement): void {
+    requestAnimationFrame(() => {
+      if (renaming) node.focus();
+      node.select();
+    });
   }
   /** Enter/blur: one commit for both inputs; an empty name keeps the old one */
   function commitRename(): void {
@@ -194,6 +210,7 @@
           placeholder="Name"
           spellcheck="false"
           aria-label={`Name ${n.item.name || n.item.code}`}
+          use:focusName
           oninput={(e) => (renameName = e.currentTarget.value)}
           onkeydown={(e) => {
             // melt's tree eats letters as typeahead and preventDefaults Ctrl+letters
@@ -206,6 +223,7 @@
             }
           }}
           onblur={(e) => {
+            // moving focus to the row's other input keeps the editor open
             if ((e.relatedTarget as HTMLElement | null)?.closest(".tnode") === e.currentTarget.parentElement) return;
             commitRename();
           }}
@@ -217,7 +235,21 @@
               >{:else}{seg.t}{/if}{/each}</span
         >
       {/if}
-      <span class="tcount">{countOf(n.item) || ""}</span>
+      {#if onshowcodes !== undefined && countOf(n.item) > 0}
+        <button
+          type="button"
+          class="tcount"
+          title="Show this code's marked passages"
+          aria-label={`Show marked passages for ${n.item.name || n.item.code}`}
+          onclick={(e) => {
+            // the count is its own control: clicking it must not arm the row
+            e.stopPropagation();
+            onshowcodes(n.item.id);
+          }}>{countOf(n.item)}</button
+        >
+      {:else}
+        <span class="tcount">{countOf(n.item) || ""}</span>
+      {/if}
       {#if movable}
         <span
           class="grip material-symbols-rounded"
@@ -325,6 +357,22 @@
     opacity: 0.7;
     font-variant-numeric: tabular-nums;
   }
+  /* the clickable count (opens the code's marked passages): same ink as the
+     plain span variant, just with the button chrome reset away */
+  button.tcount {
+    flex: none;
+    font: inherit;
+    font-variant-numeric: inherit;
+    padding: 0 0.15rem;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    cursor: pointer;
+  }
+  button.tcount:hover {
+    opacity: 1;
+    background: color-mix(in srgb, var(--primary, #6750a4) 22%, transparent);
+  }
   /* the row's keyboard way into its context menu (the shared .menubtn base lives
      in the layout's themeCss — rows render it inline at the right edge) */
   .tnode .menubtn {
@@ -346,7 +394,8 @@
     color: var(--on-surface-variant, #888);
   }
   /* the drop placement read from the pointer's zone on the hovered row:
-     edge lines land the code beside the row, the outline nests it inside */
+     edge lines land the code beside the row; the nested look (tinted fill +
+     dashed outline) reads as "this row becomes the new parent" */
   .tnode.dbefore {
     box-shadow: inset 0 2px 0 var(--primary, #6750a4);
   }
@@ -356,9 +405,13 @@
   .tnode.dinside {
     outline: 2px dashed var(--primary, #6750a4);
     outline-offset: -2px;
+    background: color-mix(in srgb, var(--primary, #6750a4) 20%, var(--fill, transparent));
   }
-  /* the row being dragged reads as lifted (its DragOverlay copy follows the
-     cursor); siblings slide into place on drop via animate:flip */
+  :root[data-theme="dark"] .tnode.dinside {
+    background: color-mix(in srgb, var(--primary, #6750a4) 20%, var(--fill-d, transparent));
+  }
+  /* the row being dragged reads as lifted (the cursor copy is disabled —
+     siblings slide into place on drop via animate:flip) */
   .tnode.dragging {
     opacity: 0.4;
   }

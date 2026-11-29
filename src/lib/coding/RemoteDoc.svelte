@@ -19,6 +19,7 @@
   import { BackupPrefs } from "$lib/coding/backup.svelte";
   import CatalogAside from "$lib/coding/CatalogAside.svelte";
   import ColorsDialog from "$lib/coding/ColorsDialog.svelte";
+  import CodeSections from "$lib/coding/CodeSections.svelte";
   import ConfirmHost from "$lib/coding/ConfirmHost.svelte";
   import DocTree from "$lib/coding/DocTree.svelte";
   import DownloadPicker from "$lib/coding/DownloadPicker.svelte";
@@ -32,7 +33,7 @@
   import { rankDevices, reconcileSlots } from "$lib/coding/quickselect";
   import { ConfirmAsk } from "$lib/coding/confirm.svelte";
   import { codesKey, entryFromOffsets, entryId, isDuplicateEntry, lineStarts, offsetsSpan } from "$lib/coding/edit";
-  import { buildCatalogView, indexCatalog } from "$lib/coding/catalog-view";
+  import { buildCatalogView, indexCatalog, inSubtree } from "$lib/coding/catalog-view";
   import { analysisRows, hotSetFor, litSegments, splitSegments, type Placed } from "$lib/coding/coverage";
   import { createPainter, PREVIEW_CODE, PREVIEW_WORD_CODE, SEL_CODE } from "$lib/coding/paint";
   import { compareNames, displayName } from "$lib/coding/display";
@@ -382,6 +383,42 @@
     if (it === undefined) return;
     tab = "coding";
     analysisJump = it.from;
+  }
+
+  /* ----- code sections dialog (clicking a code's count in the sidebar) ----- */
+  /** chars of surrounding document text shown around every coded passage */
+  const SECTION_CTX = 250;
+  let sectionsId = $state<string | null>(null);
+  /** the clicked code's entries (children included) with ±SECTION_CTX chars of context */
+  const sectionRows = $derived.by(() => {
+    const id = sectionsId;
+    if (id === null) return [];
+    const kids = index.byId.get(id)?.children ?? [];
+    return analysis
+      .filter((r) => r.device === id || inSubtree(kids, r.device))
+      .map((r) => {
+        const b = docText.slice(Math.max(0, r.from - SECTION_CTX), r.from);
+        const a = docText.slice(r.to, r.to + SECTION_CTX);
+        const entry = entries.find((e) => entryId(key, e) === r.id);
+        return {
+          ...r,
+          before: r.from > SECTION_CTX ? `…${b}` : b,
+          after: r.to + SECTION_CTX < docText.length ? `${a}…` : a,
+          entry: entry as CodeEntry,
+        };
+      });
+  });
+  const sectionDevices = $derived(index.nodes.map((n) => ({ id: n.id, tag: n.slug?.short ?? n.code, name: n.name })));
+  /** re-mark a passage demarked in the dialog — with its own or another catalog code */
+  function restoreSection(e: CodeEntry, device?: string): void {
+    let next = e;
+    if (device !== undefined) {
+      next = { ...e, device };
+      delete next.code;
+    }
+    if (isDuplicateEntry(entries, next)) return;
+    writeEntry(next);
+    maybeAutoBackup();
   }
 
   const segments = $derived(splitSegments(placed));
@@ -1424,6 +1461,7 @@
             onpick={pick}
             {onhover}
             {styleFor}
+            onshowcodes={(id) => (sectionsId = id)}
             onsave={saveCatalogServer}
             onclear={clearCatalogServer}
           />
@@ -1437,6 +1475,22 @@
         onnote={setPopupNote}
         ondelete={() => popupEntry !== undefined && removeCode(popupEntry)}
       />
+      {#if sectionsId !== null}
+        <CodeSections
+          label={index.byId.get(sectionsId)?.slug?.short ?? displayByDevice.get(sectionsId) ?? sectionsId}
+          name={nameByDevice.get(sectionsId) ?? sectionsId}
+          rows={sectionRows}
+          devices={sectionDevices}
+          onremove={removeCode}
+          onrestore={restoreSection}
+          onjump={(from) => {
+            tab = "coding";
+            analysisJump = from;
+            sectionsId = null;
+          }}
+          onclose={() => (sectionsId = null)}
+        />
+      {/if}
       {#if armed !== null && !dragging}
         <div class="ctag" style={`left: ${cursor.x + 14}px; top: ${cursor.y + 14}px; ${paint.markerVars(armedCode)}`}>
           {armedLabel}

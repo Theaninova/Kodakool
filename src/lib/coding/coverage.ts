@@ -155,6 +155,8 @@ export interface AnalysisRow {
   code: string;
   label: string;
   name: string;
+  /** catalog id of the entry's device (legacy code keys resolved through the index) */
+  device: string;
   excerpt: string;
   note: string;
   lines: string;
@@ -172,7 +174,12 @@ export function analysisRows(
   key: string,
   livePos: Map<string, { from: number; to: number }>,
   docStarts: number[],
-  index: { displayByDevice: Map<string, string>; nameByDevice: Map<string, string>; shortByCode: Map<string, string> },
+  index: {
+    displayByDevice: Map<string, string>;
+    nameByDevice: Map<string, string>;
+    shortByCode: Map<string, string>;
+    keyToId: Map<string, string>;
+  },
   styleOf: (code: string) => string,
 ): AnalysisRow[] {
   const out: AnalysisRow[] = [];
@@ -192,6 +199,7 @@ export function analysisRows(
       code,
       label: index.shortByCode.get(code) ?? code,
       name: index.nameByDevice.get(deviceKey) ?? code,
+      device: index.keyToId.get(deviceKey) ?? deviceKey,
       excerpt: e.excerpt,
       note: e.note ?? "",
       lines: endLine > e.line ? `${e.line}–${endLine}` : `${e.line}`,

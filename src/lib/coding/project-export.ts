@@ -132,28 +132,33 @@ export function buildProjectExportModel(project: string, dump: StoreBlob, instr:
 
 /* ------------------------------------------------------------------ XLSX ---- */
 
-/** XLSX template header labels (Unbenannte Tabelle): depth columns, totals, per-text counts, occurrences */
+/** XLSX header (Beispieldatei layout): code number, one name column per tree level, totals, per-text counts, occurrences */
 export function xlsxHeader(model: ExportModel): string[] {
   const depth = Math.max(1, ...model.rows.map((r) => r.names.length));
-  const head: string[] = [];
-  for (let i = 0; i < depth; i++) head.push(i === 0 ? "code Name 1" : `unter code Name ${i}`);
-  head.push("vorkommen in allen Texten");
-  for (const d of model.docs) head.push(`vorkommen in "${d.name}"`);
+  const head: string[] = ["Nr."];
+  for (let i = 0; i < depth; i++) head.push(`Code Ebene ${i + 1}`);
+  head.push("Vorkommen in allen Texten");
+  for (const d of model.docs) head.push(d.name);
   const maxOcc = Math.max(0, ...model.rows.map((r) => r.occurrences.length));
-  for (let i = 1; i <= maxOcc; i++) head.push(`Texstelle ${i}`);
+  for (let i = 1; i <= maxOcc; i++) head.push(`Textstelle ${i}`);
   return head;
 }
 
-/** one row per catalog code: staggered path cells, total, per-text counts, occurrence excerpts */
-export function xlsxRows(model: ExportModel): (string | number)[][] {
+/** one row per catalog code: own name in its tree-level column, total, per-text counts, occurrence excerpts */
+export function xlsxRows(model: ExportModel, depth = maxDepth(model)): (string | number)[][] {
   return model.rows.map((r) => {
-    const cells: (string | number)[] = [];
-    for (const n of r.names) cells.push(n);
+    const cells: (string | number)[] = [r.code];
+    for (let j = 0; j < depth; j++) cells.push(j === r.names.length - 1 ? r.names[j] : "");
     cells.push(r.total);
     cells.push(...r.counts);
     for (const o of r.occurrences) cells.push(`${o.doc}: ${o.excerpt}`);
     return cells;
   });
+}
+
+/** deepest catalog path — how many name columns the sheet carries */
+export function maxDepth(model: ExportModel): number {
+  return Math.max(1, ...model.rows.map((r) => r.names.length));
 }
 
 /** the "Sum =" totals row of every count column */
@@ -186,12 +191,12 @@ function numCell(ref: string, style: number, n: number, formula?: string): strin
 }
 
 export function projectSheetXml(model: ExportModel): string {
-  const depth = Math.max(1, ...model.rows.map((r) => r.names.length));
-  const totalCol = depth; // 0-based column of "vorkommen in allen Texten"
-  const firstDocCol = depth + 1;
-  const lastDocCol = depth + model.docs.length;
+  const depth = maxDepth(model);
+  const totalCol = depth + 1; // 0-based column of "Vorkommen in allen Texten" (after Nr. + the name columns)
+  const firstDocCol = depth + 2;
+  const lastDocCol = depth + 1 + model.docs.length;
   const head = xlsxHeader(model);
-  const body = xlsxRows(model);
+  const body = xlsxRows(model, depth);
   const totals = xlsxTotals(model);
   const rowsXml: string[] = [];
 
@@ -217,7 +222,7 @@ export function projectSheetXml(model: ExportModel): string {
   });
 
   const sumRow = model.rows.length + 2;
-  const sumCells = [strCell(`A${sumRow}`, 4, "Sum = ")];
+  const sumCells = [strCell(`A${sumRow}`, 4, ""), strCell(`B${sumRow}`, 4, "Summe")];
   for (let i = 0; i < totals.length; i++) {
     const col = i === 0 ? totalCol : firstDocCol + i - 1;
     sumCells.push(numCell(`${colRef(col)}${sumRow}`, 4, totals[i]));
@@ -272,10 +277,13 @@ export function zipEntries(files: { name: string; data: Uint8Array }[]): Uint8Ar
     const cd = new Uint8Array(46 + nameBytes.length);
     const w = new DataView(cd.buffer);
     w.setUint32(0, 0x02014b50, true);
-    w.setUint16(4, 20, true);
-    w.setUint16(8, 20, true);
-    w.setUint16(10, DOS_TIME, true);
-    w.setUint16(12, DOS_DATE, true);
+    w.setUint16(4, 20, true); // version made by
+    w.setUint16(6, 20, true); // version needed to extract
+    // general purpose flag (8) and compression method (10) stay 0 = stored;
+    // writing them elsewhere makes readers treat the archive as encrypted
+    // garbage and open the .xlsx as raw XML text (issue #16)
+    w.setUint16(12, DOS_TIME, true); // last mod time
+    w.setUint16(14, DOS_DATE, true); // last mod date
     w.setUint32(16, crc, true);
     w.setUint32(20, size, true);
     w.setUint32(24, size, true);

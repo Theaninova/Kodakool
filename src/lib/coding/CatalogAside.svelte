@@ -40,6 +40,8 @@
     onpick,
     onhover,
     styleFor,
+    /** click on a row's count: the page opens that code's marked passages */
+    onshowcodes,
     onsave = saveLocalCatalog,
     onclear = clearLocalCatalog,
   }: {
@@ -54,6 +56,7 @@
     onpick: (id: string) => void;
     onhover: (id: string | null) => void;
     styleFor: (node: CatalogView) => string;
+    onshowcodes?: (id: string) => void;
     /** catalog persistence: the local store by default, the remote page passes the server API */
     onsave?: (folder: string, instr: Instructions) => Promise<void>;
     onclear?: (folder: string) => Promise<void>;
@@ -265,6 +268,7 @@
           onadd={addStoredChild}
           onaddbelow={addStoredBelow}
           ondelete={askRemoveDevice}
+          {onshowcodes}
         />
       </div>
     </ScrollArea.Viewport>

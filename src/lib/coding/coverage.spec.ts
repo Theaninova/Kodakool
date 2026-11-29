@@ -168,6 +168,12 @@ describe("analysisRows", () => {
       ["1.1", "ZIT"],
       ["2", "KOM"],
     ]),
+    keyToId: new Map<string, string>([
+      [DEV_A, DEV_A],
+      ["1.1", DEV_A],
+      [DEV_B, DEV_B],
+      ["2", DEV_B],
+    ]),
   };
   const styleOf = (code: string) => `--marker:${code}`;
 
@@ -188,7 +194,14 @@ describe("analysisRows", () => {
   test("rows are sorted by position with palette identity + line label", () => {
     const rows = analysisRows([e2, e1], key, new Map(), docStarts, index, styleOf);
     expect(rows.map((r) => r.id)).toEqual([entryId(key, e2), entryId(key, e1)]);
-    expect(rows[0]).toMatchObject({ code: "2", label: "KOM", name: "Kommentar", lines: "1–2", style: "--marker:2" });
+    expect(rows[0]).toMatchObject({
+      code: "2",
+      label: "KOM",
+      name: "Kommentar",
+      device: DEV_B,
+      lines: "1–2",
+      style: "--marker:2",
+    });
     expect(rows[1]).toMatchObject({ code: "1.1", label: "ZIT", name: "Zitat", lines: "2", style: "--marker:1.1" });
   });
 
@@ -201,6 +214,6 @@ describe("analysisRows", () => {
   test("legacy code keys resolve through the index with a raw fallback", () => {
     const legacy: CodeEntry = { code: "3.1", line: 1, range: [0, 5], excerpt: "Alpha" };
     const rows = analysisRows([legacy], key, new Map(), docStarts, index, styleOf);
-    expect(rows[0]).toMatchObject({ code: "3.1", label: "3.1", name: "3.1" });
+    expect(rows[0]).toMatchObject({ code: "3.1", label: "3.1", name: "3.1", device: "3.1" });
   });
 });

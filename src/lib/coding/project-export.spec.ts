@@ -58,6 +58,11 @@ function unzip(zip: Uint8Array): Record<string, Uint8Array> {
   let p = central;
   for (let i = 0; i < count; i++) {
     if (u32(p) !== 0x02014b50) throw new Error(`bad central header at ${p}`);
+    // a nonzero general purpose flag or compression method here makes Excel and
+    // LibreOffice reject the archive (they fall back to opening the raw XML as
+    // text) — the exact issue #16 regression this guard pins down
+    if (u16(p + 8) !== 0) throw new Error(`flag ${u16(p + 8)} on ${i}th central entry`);
+    if (u16(p + 10) !== 0) throw new Error(`compression method ${u16(p + 10)} on ${i}th central entry`);
     const crc = u32(p + 16);
     const size = u32(p + 20);
     const nlen = u16(p + 28);
@@ -115,12 +120,13 @@ describe("xlsx", () => {
   it("builds the template header, rows and totals", () => {
     const m = buildProjectExportModel("example", blob(), instr);
     expect(xlsxHeader(m)).toEqual([
-      "code Name 1",
-      "vorkommen in allen Texten",
-      'vorkommen in "article"',
-      'vorkommen in "other"',
-      "Texstelle 1",
-      "Texstelle 2",
+      "Nr.",
+      "Code Ebene 1",
+      "Vorkommen in allen Texten",
+      "article",
+      "other",
+      "Textstelle 1",
+      "Textstelle 2",
     ]);
     // [entries summed, per-document: article, other]
     expect(xlsxTotals(m)).toEqual([3, 3, 0]);
@@ -141,13 +147,13 @@ describe("xlsx", () => {
     expect(text(files, "xl/workbook.xml")).toContain('name="example"');
     expect(text(files, "xl/styles.xml")).toContain("FFFFF2CC");
     const sheet = text(files, "xl/worksheets/sheet1.xml");
-    expect(sheet).toContain("vorkommen in allen Texten");
-    expect(sheet).toContain("vorkommen in &quot;article&quot;");
-    expect(sheet).toContain("Texstelle 1");
+    expect(sheet).toContain("Vorkommen in allen Texten");
+    expect(sheet).toContain("Code Ebene 1");
+    expect(sheet).toContain("Textstelle 1");
     expect(sheet).toContain("Kategorie");
     expect(sheet).toContain("Zweite");
-    expect(sheet).toContain("<f>SUM(C2:D2)</f>");
-    expect(sheet).toContain("Sum = ");
+    expect(sheet).toContain("<f>SUM(D2:E2)</f>");
+    expect(sheet).toContain("Summe");
   });
 });
 

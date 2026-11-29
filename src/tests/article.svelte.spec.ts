@@ -881,7 +881,8 @@ describe("article coding page", () => {
     // the override shows as the row tag after the tree reloads
     await expect.element(page.getByText("K2").first()).toBeInTheDocument();
 
-    // dnd-kit grip drag (pointer sensor from the row's end grip, DragOverlay follows):
+    // dnd-kit grip drag (pointer sensor from the row's end grip; the DragOverlay
+    // cursor copy is invisible, drop targeting follows the pointer):
     // dropping Kommentar onto Rahmen's top edge — the "before" zone — reorders the top level
     await expect.poll(() => catRow("Kommentar")?.querySelector(".grip") !== null).toBe(true);
     const grip = catRow("Kommentar")!.querySelector(".grip")!;
