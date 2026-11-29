@@ -132,16 +132,25 @@ export function buildProjectExportModel(project: string, dump: StoreBlob, instr:
 
 /* ------------------------------------------------------------------ XLSX ---- */
 
-/** XLSX header (Beispieldatei layout): code number, one name column per tree level, totals, per-text counts, occurrences */
+/** XLSX header (Beispieldatei layout, English labels per issue #16): code number, one name column per tree level, totals, per-text counts, occurrences */
 export function xlsxHeader(model: ExportModel): string[] {
   const depth = Math.max(1, ...model.rows.map((r) => r.names.length));
-  const head: string[] = ["Nr."];
-  for (let i = 0; i < depth; i++) head.push(`Code Ebene ${i + 1}`);
-  head.push("Vorkommen in allen Texten");
+  const head: string[] = ["No."];
+  for (let i = 0; i < depth; i++) head.push(`Code Level ${i + 1}`);
+  head.push("Occurrences in all texts");
   for (const d of model.docs) head.push(d.name);
   const maxOcc = Math.max(0, ...model.rows.map((r) => r.occurrences.length));
-  for (let i = 1; i <= maxOcc; i++) head.push(`Textstelle ${i}`);
+  for (let i = 1; i <= maxOcc; i++) head.push(`Passage ${i}`);
   return head;
+}
+
+/**
+ * Flatten an excerpt for a spreadsheet cell: every run of whitespace holding a
+ * line break collapses to " ¶ " so a passage spanning paragraphs lands in the
+ * cell as one line instead of re-creating the paragraph (issue #16).
+ */
+export function flattenExcerpt(e: string): string {
+  return e.replace(/\s*\n+\s*/g, " ¶ ");
 }
 
 /** one row per catalog code: own name in its tree-level column, total, per-text counts, occurrence excerpts */
@@ -151,7 +160,7 @@ export function xlsxRows(model: ExportModel, depth = maxDepth(model)): (string |
     for (let j = 0; j < depth; j++) cells.push(j === r.names.length - 1 ? r.names[j] : "");
     cells.push(r.total);
     cells.push(...r.counts);
-    for (const o of r.occurrences) cells.push(`${o.doc}: ${o.excerpt}`);
+    for (const o of r.occurrences) cells.push(`${o.doc}: ${flattenExcerpt(o.excerpt)}`);
     return cells;
   });
 }
@@ -192,7 +201,7 @@ function numCell(ref: string, style: number, n: number, formula?: string): strin
 
 export function projectSheetXml(model: ExportModel): string {
   const depth = maxDepth(model);
-  const totalCol = depth + 1; // 0-based column of "Vorkommen in allen Texten" (after Nr. + the name columns)
+  const totalCol = depth + 1; // 0-based column of "Occurrences in all texts" (after No. + the name columns)
   const firstDocCol = depth + 2;
   const lastDocCol = depth + 1 + model.docs.length;
   const head = xlsxHeader(model);
@@ -222,7 +231,7 @@ export function projectSheetXml(model: ExportModel): string {
   });
 
   const sumRow = model.rows.length + 2;
-  const sumCells = [strCell(`A${sumRow}`, 4, ""), strCell(`B${sumRow}`, 4, "Summe")];
+  const sumCells = [strCell(`A${sumRow}`, 4, ""), strCell(`B${sumRow}`, 4, "Total")];
   for (let i = 0; i < totals.length; i++) {
     const col = i === 0 ? totalCol : firstDocCol + i - 1;
     sumCells.push(numCell(`${colRef(col)}${sumRow}`, 4, totals[i]));

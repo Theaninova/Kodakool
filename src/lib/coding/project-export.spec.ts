@@ -120,13 +120,13 @@ describe("xlsx", () => {
   it("builds the template header, rows and totals", () => {
     const m = buildProjectExportModel("example", blob(), instr);
     expect(xlsxHeader(m)).toEqual([
-      "Nr.",
-      "Code Ebene 1",
-      "Vorkommen in allen Texten",
+      "No.",
+      "Code Level 1",
+      "Occurrences in all texts",
       "article",
       "other",
-      "Textstelle 1",
-      "Textstelle 2",
+      "Passage 1",
+      "Passage 2",
     ]);
     // [entries summed, per-document: article, other]
     expect(xlsxTotals(m)).toEqual([3, 3, 0]);
@@ -147,13 +147,30 @@ describe("xlsx", () => {
     expect(text(files, "xl/workbook.xml")).toContain('name="example"');
     expect(text(files, "xl/styles.xml")).toContain("FFFFF2CC");
     const sheet = text(files, "xl/worksheets/sheet1.xml");
-    expect(sheet).toContain("Vorkommen in allen Texten");
-    expect(sheet).toContain("Code Ebene 1");
-    expect(sheet).toContain("Textstelle 1");
+    expect(sheet).toContain("Occurrences in all texts");
+    expect(sheet).toContain("Code Level 1");
+    expect(sheet).toContain("Passage 1");
     expect(sheet).toContain("Kategorie");
     expect(sheet).toContain("Zweite");
     expect(sheet).toContain("<f>SUM(D2:E2)</f>");
-    expect(sheet).toContain("Summe");
+    expect(sheet).toContain("Total");
+  });
+
+  it("flattens an excerpt spanning paragraphs to ¶ in the passage cell", () => {
+    const b = blob();
+    b.documents[0].text = "alpha\n_______________________\n31 https://example.org\nbeta";
+    b.documents[0].codes = JSON.stringify([
+      {
+        device: "cat1",
+        line: 1,
+        range: [0, 5],
+        endLine: 4,
+        excerpt: "alpha\n_______________________\n31 https://example.org\nbeta",
+      },
+    ]);
+    const sheet = text(unzip(projectXlsx(buildProjectExportModel("example", b, instr))), "xl/worksheets/sheet1.xml");
+    expect(sheet).toContain("article: alpha ¶ _______________________ ¶ 31 https://example.org ¶ beta");
+    expect(sheet).not.toContain("alpha\n____");
   });
 });
 
