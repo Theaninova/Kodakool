@@ -187,6 +187,38 @@ describe("article coding page", () => {
     expect(mark.textContent).toBe("Zitat");
   });
 
+  it("expands a chip to the full device name when its row has room", async () => {
+    await seedArticle({ project: FOLDER, name: NAME, text: TEXT, entries: [quoteEntry] });
+
+    renderArticle();
+    await ready();
+    await expect.poll(marks).toBe(1);
+
+    const chipText = () => document.querySelector(".cm-tag")?.textContent ?? "";
+    await expect.poll(chipText).toBe("Zitat");
+    // the short tag stays addressable for tests + the fit pass's reset
+    expect(document.querySelector(".cm-tag")!.getAttribute("data-s")).toBe("Z");
+    expect(document.querySelector(".cm-tag")!.getAttribute("data-f")).toBe("Zitat");
+  });
+
+  it("collapses the first chip when a close-by marking claims the room", async () => {
+    await seedArticle({
+      project: FOLDER,
+      name: NAME,
+      text: TEXT,
+      entries: [quoteEntry, { device: DEVICE_COMMENT, line: 1, range: [5, 7], excerpt: "it" }],
+    });
+
+    renderArticle();
+    await ready();
+    await expect.poll(() => document.querySelectorAll(".cm-tag").length).toBe(2);
+
+    // the Zitat chip row would run into the Kommentar row one character later:
+    // it keeps its short tag while the later row (open to the line end) expands
+    const chipTexts = () => [...document.querySelectorAll(".cm-tag")].map((el) => el.textContent);
+    await expect.poll(chipTexts).toEqual(["Z", "Kommentar"]);
+  });
+
   it("counts the entries per frame device in the catalog sidebar", async () => {
     await seedArticle({
       project: FOLDER,

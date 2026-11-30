@@ -144,6 +144,8 @@ export interface CatalogIndex {
   nameByDevice: Map<string, string>;
   /** numeric display code → short tag (LTE etc.) */
   shortByCode: Map<string, string>;
+  /** numeric display code → device name (a chip's expansion when there is room) */
+  nameByCode: Map<string, string>;
   /** entry key (device id | numeric code | legacy alias) → catalog id */
   keyToId: Map<string, string>;
 }
@@ -154,15 +156,17 @@ export function indexCatalog(nodes: CatalogView[]): CatalogIndex {
   const displayByDevice = new Map<string, string>();
   const nameByDevice = new Map<string, string>();
   const shortByCode = new Map<string, string>();
+  const nameByCode = new Map<string, string>();
   const keyToId = new Map<string, string>();
   for (const n of flat) {
     byId.set(n.id, n);
     displayByDevice.set(n.id, n.code);
     nameByDevice.set(n.id, n.name);
     if (n.slug) shortByCode.set(n.code, n.slug.short);
+    if (n.name) nameByCode.set(n.code, n.name);
     keyToId.set(n.id, n.id);
     keyToId.set(n.code, n.id);
     for (const a of n.alias ?? []) keyToId.set(a, n.id);
   }
-  return { nodes: flat, byId, displayByDevice, nameByDevice, shortByCode, keyToId };
+  return { nodes: flat, byId, displayByDevice, nameByDevice, shortByCode, nameByCode, keyToId };
 }

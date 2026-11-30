@@ -1,10 +1,13 @@
 import { EditorView, Decoration, WidgetType, type DecorationSet } from "@codemirror/view";
 import { StateField, StateEffect, EditorState } from "@codemirror/state";
+import { fitChipRows } from "$lib/coding/chip-fit";
 import { elementSpan, sentenceSpan, snapWords, type Span } from "$lib/coding/segment";
 
 /** One code label rendered as a chip above the segment. */
 export interface CodingMarkTag {
   label: string;
+  /** device name the chip expands to when the row has room (chip-fit) */
+  full?: string;
   /** entry id the chip belongs to (hover lookup) */
   id: string;
   /** catalog id of the device this chip codes (sidebar hover fade) */
@@ -95,6 +98,7 @@ class LabelWidget extends WidgetType {
       a.every(
         (t, i) =>
           t.label === b[i].label &&
+          t.full === b[i].full &&
           t.device === b[i].device &&
           t.marker === b[i].marker &&
           t.hot === b[i].hot &&
@@ -120,7 +124,12 @@ class LabelWidget extends WidgetType {
       chip.setAttribute("data-entry", this.spec.ids.join(" "));
       chip.setAttribute("data-tag-entry", t.id);
       if (t.device) chip.setAttribute("data-device", t.device);
-      chip.appendChild(document.createTextNode(t.label));
+      // chip-fit expands a chip whose row has room: keep short + full on the element
+      chip.textContent = t.label;
+      if (t.full && t.full !== t.label) {
+        chip.setAttribute("data-s", t.label);
+        chip.setAttribute("data-f", t.full);
+      }
       row.appendChild(chip);
     }
     line.appendChild(row);
@@ -193,6 +202,17 @@ export function syncCodingHover(view: EditorView, specs: CodingMarkSpec[]): void
   view.dispatch({ effects: setCodingHover.of(specs) });
 }
 
+/**
+ * Re-run the chip fit: a chip shows its full device name while the row ends
+ * before the next segment's chip row (close-by marks → the first collapses).
+ */
+export function chipsFit(view: EditorView): void {
+  const rows = Array.from(view.contentDOM.querySelectorAll<HTMLElement>(".cm-tagline"));
+  if (rows.length === 0) return;
+  const right = view.contentDOM.getBoundingClientRect().right;
+  fitChipRows(rows, () => right);
+}
+
 // resolve hover from the element under the pointer, not posAtCoords: with the
 // wide 2.55 leading posAtCoords snaps to the nearest char, so leaving a mark into
 // the gap between lines would keep it hot
@@ -253,6 +273,18 @@ export function codingMarks(
         onTagHover?.(null);
         return false;
       },
+    }),
+    // chips are rebuilt by mark/hover dispatches and rewrapped by viewport
+    // changes — re-fit after every such update (write runs post-DOM-update)
+    EditorView.updateListener.of((u) => {
+      if (u.docChanged || u.viewportChanged || u.transactions.some((tr) => tr.effects.length > 0))
+        u.view.requestMeasure({
+          // MeasureRequest.write gets (value, view) — hand the view through read;
+          // the key keeps a burst of updates (hover rebuilds) to one fit per frame
+          key: "chip-fit",
+          read: (v) => v,
+          write: (view) => chipsFit(view),
+        });
     }),
   ];
 }

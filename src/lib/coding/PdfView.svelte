@@ -9,6 +9,7 @@
    * popup anchors to them like editor chips.
    */
   import { SvelteSet } from "svelte/reactivity";
+  import { fitChipRows } from "$lib/coding/chip-fit";
   import { markFill, markGradient } from "$lib/coding/paint";
   import type { PdfSpan } from "$lib/coding/pdf";
   import { elementSpan, sentenceSpan, snapWords } from "$lib/coding/segment";
@@ -28,6 +29,8 @@
     colorHot: string;
     colorHotD: string;
     label: string;
+    /** device name the chip expands to when the row has room (chip-fit) */
+    full?: string;
     /** pseudo coverage (selection/preview): rendered like a mark but without a chip */
     tagless: boolean;
     on: string;
@@ -377,6 +380,7 @@
     chips: {
       id: string;
       label: string;
+      full?: string;
       device: string | null;
       hot: boolean;
       on: string;
@@ -438,6 +442,7 @@
           .map((m) => ({
             id: m.id,
             label: m.label,
+            full: m.full,
             device: m.devices[0] ?? null,
             hot: m.hot,
             on: m.on,
@@ -530,6 +535,26 @@
       else m.set(r.page, [r]);
     }
     return m;
+  });
+
+  /**
+   * Chip fit pass (editor .cm-tagrow parity, see chip-fit.ts): a chip row shows
+   * full device names while it ends before the next chip row on the same visual
+   * line — rows never reflow each other (all absolute), so one pass suffices.
+   * Runs after every row rebuild/remeasure (rAF: the {#each} DOM just patched).
+   */
+  $effect(() => {
+    void rectsByPage;
+    const raf = requestAnimationFrame(() => {
+      if (!host) return;
+      for (const page of host.querySelectorAll<HTMLElement>(".pdfpage")) {
+        const rows = Array.from(page.querySelectorAll<HTMLElement>(".pdfchipline"));
+        if (rows.length === 0) continue;
+        const right = page.getBoundingClientRect().right;
+        fitChipRows(rows, () => right);
+      }
+    });
+    return () => cancelAnimationFrame(raf);
   });
 
   // ----- sidebar-hover overlay (viewport only) -----
@@ -834,6 +859,8 @@
                   class:hot={c.hot}
                   role="presentation"
                   data-tag-entry={c.id}
+                  data-s={c.full && c.full !== c.label ? c.label : undefined}
+                  data-f={c.full && c.full !== c.label ? c.full : undefined}
                   data-device={c.device ?? undefined}
                   style="--tag:{c.col}; --tag-d:{c.colD}; --tag-on:{c.on}; --tag-on-d:{c.onD};"
                   onmouseenter={() => props.onhovermark(c.id)}

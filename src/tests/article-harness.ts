@@ -48,4 +48,7 @@ export async function ready(): Promise<void> {
 
 export const editor = () => page.getByRole("textbox").first();
 export const marks = () => document.querySelectorAll(".cm-underline").length;
-export const chips = () => [...document.querySelectorAll(".cm-tag")].map((el) => el.textContent ?? "");
+/** the chip identity = the SHORT label; textContent grows when the fit pass
+ *  expands a chip to its full device name (chip-fit), so prefer data-s */
+export const chips = () =>
+  [...document.querySelectorAll(".cm-tag")].map((el) => el.getAttribute("data-s") ?? el.textContent ?? "");

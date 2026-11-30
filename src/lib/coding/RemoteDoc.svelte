@@ -424,6 +424,7 @@
       colorHot: paint.fillOf(p.code, false, true),
       colorHotD: paint.fillOf(p.code, true, true),
       label: index.shortByCode.get(p.code) ?? p.code,
+      full: index.nameByCode.get(p.code),
       // selection/preview pseudo coverage gets no chip (editor parity: tags are
       // only rendered for real entries)
       tagless: p.entry === undefined,
@@ -451,6 +452,7 @@
           .filter((p) => p.entry !== undefined && p.from === from)
           .map((p) => ({
             ...paint.tagFor(p.code),
+            full: index.nameByCode.get(p.code),
             id: p.id,
             device: p.devices[0],
             hot: hotIds.has(p.id),
