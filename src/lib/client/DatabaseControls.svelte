@@ -10,9 +10,14 @@
    * THAT project only (documents + entries + PDF bytes + catalog + subfolders);
    * without one it exports the whole store. Import merges by id but NEVER overwrites a
    * project: a colliding one lands as a renamed fresh copy (see client/db-merge.ts).
-   * `compact` = the sidebar's small pill variant.
+   * `compact` = the sidebar's small pill variant. `hideExport` renders only the Import
+   * side: the sidebar's Export moved into its own context menu (see DocTree's `.dbrow`).
    */
-  let { compact = false, project = "" }: { compact?: boolean; project?: string } = $props();
+  let {
+    compact = false,
+    project = "",
+    hideExport = false,
+  }: { compact?: boolean; project?: string; hideExport?: boolean } = $props();
 
   let msg = $state("");
   let fileInput: HTMLInputElement | undefined = $state(undefined);
@@ -63,14 +68,16 @@
   }
 </script>
 
-<button
-  type="button"
-  class={compact ? "dbbtn" : "pill"}
-  title={project ? `Export the ${project} project as JSON` : "Export the local database as JSON"}
-  onclick={() => void exportDb()}
->
-  <span class="material-symbols-rounded" aria-hidden="true">file_download</span>Export
-</button>
+{#if !hideExport}
+  <button
+    type="button"
+    class={compact ? "dbbtn" : "pill"}
+    title={project ? `Export the ${project} project as JSON` : "Export the local database as JSON"}
+    onclick={() => void exportDb()}
+  >
+    <span class="material-symbols-rounded" aria-hidden="true">file_download</span>Export
+  </button>
+{/if}
 <button
   type="button"
   class={compact ? "dbbtn" : "pill"}

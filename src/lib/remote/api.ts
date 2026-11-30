@@ -158,6 +158,15 @@ export class RemoteApi {
     return this.call(`/api/projects/${encodeURIComponent(projectId)}`, z.never(), { method: "DELETE", token });
   }
 
+  /** deep-copy a project into a new iteration of its series (server-side, one transaction) */
+  iterateProject(token: string, projectId: string): Promise<RemoteProject> {
+    return this.call(`/api/projects/${encodeURIComponent(projectId)}/iterate`, remoteProjectSchema, {
+      method: "POST",
+      body: {},
+      token,
+    });
+  }
+
   docs(token: string, projectId: string): Promise<RemoteDocSummary[]> {
     return this.call(
       `/api/projects/${encodeURIComponent(projectId)}/docs`,

@@ -13,8 +13,6 @@
     type DragStartEvent,
   } from "@dnd-kit/dom";
   import { Tree } from "melt/builders";
-  import { flip } from "svelte/animate";
-  import { slide } from "svelte/transition";
   import "material-symbols/rounded.css";
   import CatalogRow from "$lib/coding/CatalogRow.svelte";
   import { codeId, inSubtree } from "$lib/coding/catalog-view";
@@ -191,8 +189,8 @@
 
 {#snippet nodes(children: TreeNode[])}
   {#each children as n (n.id)}
-    <!-- keyed wrapper: animate:flip needs the animated element to be the each block's only child -->
-    <div class="titem" animate:flip={{ duration: 180 }}>
+    <!-- keyed per-item wrapper (row + expanded subtree) -->
+    <div class="titem">
       <CatalogRow
         {n}
         {counts}
@@ -210,7 +208,7 @@
         {onshowcodes}
       />
       {#if n.canExpand && n.expanded}
-        <div {...tree.group} transition:slide={{ duration: 180 }}>
+        <div {...tree.group}>
           {@render nodes(n.children ?? [])}
         </div>
       {/if}

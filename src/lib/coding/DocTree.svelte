@@ -3,7 +3,6 @@
   import { goto } from "$app/navigation";
   import { ScrollArea, Select } from "bits-ui";
   import { SvelteSet } from "svelte/reactivity";
-  import { slide } from "svelte/transition";
   import "material-symbols/rounded.css";
   import { compareNames, docIcon, displayName } from "$lib/coding/display";
   import { openRowMenu } from "$lib/coding/context-menu";
@@ -20,6 +19,8 @@
   import { scopeToProject, type StoreBlob } from "$lib/client/blob";
   import { useColors } from "$lib/coding/prefs.svelte";
   import RowMenu from "$lib/coding/RowMenu.svelte";
+  import BackupDialog from "$lib/coding/BackupDialog.svelte";
+  import type { BackupPrefs } from "$lib/coding/backup.svelte";
   import { buildTree, flattenRows, type TreeRow } from "$lib/coding/tree";
   import type { ConfirmAsk } from "$lib/coding/confirm.svelte";
   import type { Instructions } from "$lib/coding/instructions";
@@ -30,6 +31,7 @@
     deleteSubfolder,
     duplicateArticle,
     exportProject,
+    iterateProject,
     moveArticle,
     moveArticleProject,
     renameArticle,
@@ -48,6 +50,7 @@
   import { useRemote } from "$lib/remote/remote-cache.svelte";
   import type { RemoteApi } from "$lib/remote/api";
   import type { RemoteCache } from "$lib/remote/remote-cache.svelte";
+  import type { RemoteProject } from "$lib/remote/types";
 
   /**
    * The coding page's document-tree sidebar — the app's whole file explorer (the
@@ -58,8 +61,9 @@
    * offers new document / new folder / upload file / upload folder / .qdc + PDF +
    * XLSX project exports / project deletion,
    * project deletion, the compact upload row, the nested subfolder tree (folders
-   * fold, docs live in folders or at the project root) and the database
-   * export/import row below the project switcher.
+   * fold, docs live in folders or at the project root), the iteration line of the
+   * open project below the project switcher, and the database export/import +
+   * iteration row below it.
    *
    * Document rows carry the full file menu: open / download / rename (inline) /
    * duplicate / move (into a subfolder, to the root, or to another project) /
@@ -77,8 +81,10 @@
     docs,
     allDocs,
     projects,
+    projectRows = [],
     instr,
     confirm,
+    backup,
     account = LOCAL_ACCOUNT_ID,
   }: {
     folder: string;
@@ -88,9 +94,13 @@
     allDocs: ArticleSummary[];
     /** every local project: registered folders + projects that hold documents (sorted) */
     projects: string[];
+    /** the project rows (id + series UUID) for the iteration line of the open project */
+    projectRows?: RemoteProject[];
     /** this project's frame-device catalog (drives the .qdc export), null when none */
     instr: Instructions | null;
     confirm: ConfirmAsk;
+    /** the project-iteration auto backup prefs (owned by the page, edited in the dbrow dialog) */
+    backup: BackupPrefs;
     /** the account whose projects this sidebar shows: LOCAL_ACCOUNT_ID (default) or an account id */
     account?: string;
   } = $props();
@@ -174,6 +184,26 @@
   }
 
   const others = $derived(projects.filter((name) => name !== folder));
+  /**
+   * The open project's ITERATION line: every project sharing its series UUID.
+   * Iterations are internally ordinary projects; the UI groups them under the
+   * selector and behaves like the per-document version popup: the row of the
+   * line you are standing in is marked, clicking another one switches to it.
+   */
+  const iterations = $derived.by(() => {
+    const rows: RemoteProject[] = isLocal ? projectRows : (remote?.cache(account).projects ?? []);
+    const own = rows.find((p) => p.name === folder);
+    if (!own || own.series === "") return [];
+    return [...rows.filter((p) => p.series === own.series)].sort((x, y) => compareNames(x.name, y.name));
+  });
+  /** a project name of the series → its compact iteration label ("v1", "v2", …) */
+  const iterLabel = (name: string): string => {
+    const m = / \(v(\d+)\)$/.exec(name);
+    return m ? `v${m[1]}` : "v1";
+  };
+  /** iteration copies are NOT separate projects in the switcher — the `.iterrow`
+      below it owns that line (the open iteration still shows as the first option) */
+  const isIteration = (name: string) => / \(v\d+\)$/.test(name);
   /** every cached remote project (all accounts), the open one excluded */
   const remoteProjects = $derived.by(() => {
     if (!accounts || !remote) return [];
@@ -182,6 +212,7 @@
       const c = remote.cache(a.id);
       for (const p of c.projects) {
         if (a.id === account && p.name === folder) continue;
+        if (isIteration(p.name)) continue;
         out.push({ accId: a.id, accLabel: a.label, name: p.name });
       }
     }
@@ -192,7 +223,7 @@
       delete buttons too; picking it is a no-op) + remote projects + creation */
   const items = $derived([
     ...(isLocal ? [{ value: `local:${folder}`, label: folder }] : []),
-    ...others.map((name) => ({ value: `local:${name}`, label: name })),
+    ...others.filter((name) => !isIteration(name)).map((name) => ({ value: `local:${name}`, label: name })),
     ...remoteProjects.map((p) => ({ value: `remote:${p.accId}::${p.name}`, label: `${p.name} · ${p.accLabel}` })),
     { value: NEW_PROJECT, label: "New project" },
   ]);
@@ -526,10 +557,49 @@
     }
   }
 
+  /** copy the open project into a new iteration of its series (server-side deep copy) */
+  async function newIteration(): Promise<void> {
+    busy = true;
+    treeErr = "";
+    try {
+      if (isLocal) {
+        await iterateProject(folder);
+      } else {
+        const ctx = remoteCtx();
+        const row = remote?.cache(account).projects.find((p) => p.name === folder);
+        if (ctx === null || row === undefined) return;
+        await ctx.api.iterateProject(ctx.token, row.id);
+        await ctx.cache.refreshProjects(ctx.api, ctx.token);
+      }
+    } catch (e) {
+      treeErr = String(e);
+    } finally {
+      busy = false;
+    }
+  }
+
   /** the project header's menu: .qdc export of the local catalog (when it exists) */
   function exportQdc(): void {
     if (instr === null) return;
     downloadText(`${folder}.qdc`, toQdc(instr, { origin: folder, options: prefs.options }), "application/xml");
+  }
+
+  /** the dbrow's Export menu: the project's store blob as a re-importable JSON backup */
+  async function exportBackup(): Promise<void> {
+    treeErr = "";
+    busy = true;
+    try {
+      const dump = await exportProject(folder);
+      downloadText(
+        `kodakool-${folder}-${new Date().toISOString().slice(0, 10)}.json`,
+        JSON.stringify(dump, null, 2),
+        "application/json",
+      );
+    } catch (e) {
+      treeErr = String(e);
+    } finally {
+      busy = false;
+    }
   }
 
   /** the store blob scoped to this project + the catalog: the base of the PDF/XLSX exports */
@@ -691,6 +761,25 @@
       </Select.Content>
     </Select.Root>
   </div>
+  {#if iterations.length > 1}
+    <div class="iterrow" role="group" aria-label="Project iterations">
+      <span class="material-symbols-rounded" aria-hidden="true">archive</span>
+      {#each iterations as p (p.id)}
+        <button
+          type="button"
+          class={`iterbtn ${p.name === folder ? "on" : ""}`}
+          aria-label={`Iteration ${iterLabel(p.name)}`}
+          title={p.name === folder ? `${p.name} (current)` : `Open ${p.name}`}
+          onclick={() => {
+            if (p.name === folder) return;
+            void (isLocal ? switchProject(p.name) : switchRemoteProject(account, p.name));
+          }}
+        >
+          {iterLabel(p.name)}
+        </button>
+      {/each}
+    </div>
+  {/if}
   {#if newProj}
     <div class="nfrow">
       <input
@@ -749,21 +838,41 @@
   {#if projErr}<p class="pmsg">{projErr}</p>{/if}
   {#if isLocal}
     <div class="dbrow">
-      <DatabaseControls compact project={folder} />
-    </div>
-  {/if}
-  {#if isLocal}
-    <div class="docshead">
+      <RowMenu
+        items={[
+          { label: "Backup (.json)", icon: "save_as", onSelect: () => void exportBackup() },
+          ...(instr !== null
+            ? [
+                { label: "Export .qdc", icon: "file_download", sep: true, onSelect: () => exportQdc() },
+                { label: "Export XLSX", icon: "table_chart", onSelect: () => void exportXlsx() },
+                { label: "Export PDF", icon: "picture_as_pdf", onSelect: () => void exportPdf() },
+              ]
+            : []),
+        ]}
+      >
+        {#snippet trigger({ props })}
+          <button
+            type="button"
+            class="itbtn"
+            title="Export this project — backup, .qdc, XLSX or PDF"
+            {...props}
+            onclick={(e) => openRowMenu(e.currentTarget as HTMLElement)}
+          >
+            <span class="material-symbols-rounded" aria-hidden="true">file_download</span>Export...
+          </button>
+        {/snippet}
+      </RowMenu>
+      <DatabaseControls compact project={folder} hideExport />
       <button
         type="button"
-        class="newdoc"
+        class="itbtn"
+        title="Copy this project into a new iteration"
         disabled={busy}
-        title="New document in {target === '' ? folder : `${folder}/${target}`}"
-        aria-label="New document in {target === '' ? folder : `${folder}/${target}`}"
-        onclick={() => void newDoc()}
+        onclick={() => void newIteration()}
       >
-        <span class="material-symbols-rounded" aria-hidden="true">note_add</span>
+        <span class="material-symbols-rounded" aria-hidden="true">archive</span>New iteration
       </button>
+      <BackupDialog prefs={backup} />
     </div>
   {/if}
   <div class="docsbody">
@@ -917,7 +1026,7 @@
         {/if}
         {#if treeErr}<p class="pmsg">{treeErr}</p>{/if}
         {#if open}
-          <ul class="doclist" transition:slide={{ duration: 180 }}>
+          <ul class="doclist">
             {#each rows as row (`${row.kind}:${row.kind === "folder" ? row.path : row.doc.id}`)}
               {#if row.kind === "folder"}
                 <li class="subrow" style:padding-left={`${0.5 + row.depth * 0.9}rem`}>
@@ -1320,35 +1429,6 @@
     flex: 1;
     min-height: 0;
   }
-  .docshead {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.4rem;
-  }
-  .newdoc {
-    font: inherit;
-    display: inline-flex;
-    align-items: center;
-    border: none;
-    background: none;
-    padding: 0.1rem;
-    cursor: pointer;
-    color: var(--on-surface-variant, #666);
-
-    .material-symbols-rounded {
-      font-size: 1.1rem;
-    }
-
-    &:hover {
-      color: var(--primary, #6750a4);
-    }
-
-    &:disabled {
-      opacity: 0.5;
-      cursor: default;
-    }
-  }
   .fgroup {
     font: inherit;
     font-size: 0.8rem;
@@ -1549,11 +1629,75 @@
     text-align: right;
     margin-right: 0.2rem;
   }
-  /* database export/import row (below the project switcher — the dashboard is gone) */
+  /* iteration line under the project switcher: a row of compact version pills */
+  .iterrow {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin: -0.25rem 0 0.35rem;
+    color: var(--on-surface-variant, #666);
+
+    .material-symbols-rounded {
+      font-size: 1rem;
+    }
+  }
+  .iterbtn {
+    font: inherit;
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 0.1rem 0.5rem;
+    border: 1px solid var(--outline, #888);
+    border-radius: 999px;
+    background: var(--surface, white);
+    color: var(--on-surface-variant, #666);
+    cursor: pointer;
+
+    &:hover {
+      color: var(--primary, #6750a4);
+      border-color: var(--primary, #6750a4);
+    }
+
+    /* the iteration you are standing in, marked like the picked upload target */
+    &.on {
+      background: var(--primary-container, #e8def8);
+      color: var(--on-primary-container, #21005d);
+      border-color: var(--primary, #6750a4);
+    }
+  }
+  /* database export/import + iteration row (below the project switcher — the dashboard is gone) */
   .dbrow {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 0.3rem;
+  }
+  /* compact sidebar pill for "New iteration" (same look as the Export/Import pills) */
+  .itbtn {
+    font: inherit;
+    font-size: 0.7rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.2rem 0.55rem;
+    border: 1px solid var(--outline, #888);
+    border-radius: 999px;
+    background: var(--surface, white);
+    color: var(--on-surface-variant, #666);
+    cursor: pointer;
+
+    .material-symbols-rounded {
+      font-size: 0.95rem;
+    }
+
+    &:hover {
+      color: var(--primary, #6750a4);
+      border-color: var(--primary, #6750a4);
+    }
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
   }
   /* context-menu upload pickers (opened programmatically by the menu items) */
   .menufile {

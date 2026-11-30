@@ -3,20 +3,19 @@
   import { goto } from "$app/navigation";
   import { EditorView } from "@codemirror/view";
   import { Compartment, EditorState } from "@codemirror/state";
+  import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
+  import { keymap } from "@codemirror/view";
   import { yCollab } from "y-codemirror.next";
   import { WebsocketProvider } from "y-websocket";
   import * as Y from "yjs";
   import { onMount, tick } from "svelte";
-  import { fade } from "svelte/transition";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { Dialog, Toggle } from "bits-ui";
   import { Pane, PaneGroup, PaneResizer } from "paneforge";
   import "material-symbols/rounded.css";
   import { buildPalette, onForFill } from "$lib/coding/palette";
   import { useColors } from "$lib/coding/prefs.svelte";
-  import AnalysisPanel from "$lib/coding/AnalysisPanel.svelte";
-  import BackupDialog from "$lib/coding/BackupDialog.svelte";
-  import { BackupPrefs } from "$lib/coding/backup.svelte";
+  import { BACKUP_DEFAULT, BackupPrefs, SNAPSHOT_DEFAULT } from "$lib/coding/backup.svelte";
   import CatalogAside from "$lib/coding/CatalogAside.svelte";
   import ColorsDialog from "$lib/coding/ColorsDialog.svelte";
   import CodeSections from "$lib/coding/CodeSections.svelte";
@@ -44,8 +43,6 @@
   import type { ArticleSummary, ArticleVersion } from "$lib/coding/doc";
   import { watchArticlesLocal, watchLocalCatalog, watchProjectsLocal } from "$lib/local/local-api";
   import { onLocalMutated } from "$lib/local/worker-client";
-  import { scopeToProject, type StoreBlob } from "$lib/client/blob";
-  import { downloadText } from "$lib/client/download";
   import {
     codingMarks,
     smartSelect,
@@ -59,11 +56,11 @@
   import { PortProvider } from "$lib/local/port-provider";
   import { useRemote } from "$lib/remote/remote-cache.svelte";
   import type { RemoteApi } from "$lib/remote/api";
-  import type { RemoteVersion } from "$lib/remote/types";
+  import type { RemoteProject, RemoteVersion } from "$lib/remote/types";
 
   /**
    * THE coding page, for every account (marks, chips, smart select, quick select,
-   * minimap, analysis, catalog, versions). The document lives in a Yjs room: text
+   * minimap, catalog, versions). The document lives in a Yjs room: text
    * and entries sync live between everyone who has the project open, and the REST
    * API owns the catalog, the snapshot history and the document list. The Local
    * account is the same code path against the in-worker server: its room rides a
@@ -71,7 +68,7 @@
    */
   const { data }: { data: { account: string; folder: string; name: string } } = $props();
 
-  type Tab = "preview" | "coding" | "edit" | "analysis";
+  type Tab = "preview" | "coding" | "edit";
 
   const accounts = useAccounts();
   const remote = useRemote();
@@ -81,7 +78,6 @@
   let missing = $state(false);
   let barMsg = $state("");
   let wsStatus = $state("connecting");
-  let synced = $state(false);
   let api = $state<RemoteApi | null>(null);
   let token = $state("");
   let projectId = $state("");
@@ -113,6 +109,8 @@
   /* ----- local projects (the switcher can jump back to them; worker-backed) ----- */
   let docs = $state<ArticleSummary[]>([]);
   let folders = $state<string[]>([]);
+  /** full project rows (series UUIDs) — the sidebar's iteration line reads these */
+  let projectRows = $state<RemoteProject[]>([]);
   const projects = $derived.by(() => {
     const set = new Set(folders);
     for (const a of docs) set.add(a.project);
@@ -135,7 +133,7 @@
   let smart = $state(true);
   let tab = $state<Tab>("coding");
   const mode = $derived(tab === "edit" ? "edit" : "code");
-  const tabs = $derived<Tab[]>(isPdf ? ["preview", "coding", "analysis"] : ["coding", "edit", "analysis"]);
+  const tabs = $derived<Tab[]>(isPdf ? ["preview", "coding"] : ["coding", "edit"]);
   const roComp = new Compartment();
   const langComp = new Compartment();
   const isMd = $derived(/\.(md|markdown)$/i.test(data.name));
@@ -172,15 +170,13 @@
     }
   }
   /** Title Case label + glyph of a view tab (the bar's pill and its accessible name) */
-  const tabLabel = (t: Tab): string =>
-    t === "preview" ? "Preview" : t === "coding" ? "Coding" : t === "edit" ? "Edit" : "Analysis";
-  const tabIcon = (t: Tab): string =>
-    t === "preview" ? "visibility" : t === "coding" ? "draw" : t === "edit" ? "edit_document" : "pie_chart";
+  const tabLabel = (t: Tab): string => (t === "preview" ? "Preview" : t === "coding" ? "Coding" : "Edit");
+  const tabIcon = (t: Tab): string => (t === "preview" ? "visibility" : t === "coding" ? "draw" : "edit_document");
 
   /** the Edit tab makes the body editable; every other tab keeps it read-only.
       The editor div is never unmounted (CodeMirror owns the DOM inside it), so a
-      tab switch only reconfigures readOnly — and re-measures coming back from
-      Analysis. For PDFs CodeMirror lives only on the Coding tab (Preview owns
+      tab switch only reconfigures readOnly — and re-measures coming back into
+      view. For PDFs CodeMirror lives only on the Coding tab (Preview owns
       the document otherwise — CodingDoc parity): open creates it, leaving kills it */
   $effect(() => {
     if (view === undefined) {
@@ -188,7 +184,7 @@
       return;
     }
     view.dispatch({ effects: roComp.reconfigure(EditorState.readOnly.of(tab !== "edit")) });
-    if (tab !== "analysis" && !(isPdf && tab === "preview")) view.requestMeasure();
+    if (!(isPdf && tab === "preview")) view.requestMeasure();
     if (isPdf && tab !== "coding") {
       view.destroy();
       view = undefined;
@@ -358,15 +354,8 @@
     return out;
   });
 
-  let analysisHover = $state<string | null>(null);
-  let analysisScroll = $state<string | null>(null);
+  /** every coded segment with resolved geometry — feeds the code sections dialog */
   const analysis = $derived(analysisRows(entries, key, livePos, docStarts, index, (code) => paint.colorVars(code)));
-  $effect(() => {
-    const id = analysisScroll;
-    if (id === null) return;
-    document.getElementById(`arow-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
-    analysisScroll = null;
-  });
   let analysisJump = $state<number | null>(null);
   $effect(() => {
     const off = analysisJump;
@@ -378,12 +367,6 @@
       view.focus();
     });
   });
-  function jumpTo(id: string): void {
-    const it = analysis.find((x) => x.id === id);
-    if (it === undefined) return;
-    tab = "coding";
-    analysisJump = it.from;
-  }
 
   /* ----- code sections dialog (clicking a code's count in the sidebar) ----- */
   /** chars of surrounding document text shown around every coded passage */
@@ -419,6 +402,7 @@
     if (isDuplicateEntry(entries, next)) return;
     writeEntry(next);
     maybeAutoBackup();
+    maybeAutoSnapshot();
   }
 
   const segments = $derived(splitSegments(placed));
@@ -654,33 +638,44 @@
     writeEntry(entry);
     if (fromEditor && view) view.dispatch({ selection: { anchor: to } });
     maybeAutoBackup();
+    maybeAutoSnapshot();
   }
 
   /**
-   * Auto backup: every `backup.every` (0 = disabled) newly coded entries the page
-   * downloads a JSON backup of the open project — account-aware, both stores answer
-   * /api/export, and scopeToProject narrows it to the current project.
+   * Auto iterations: every `backup.every` (0 = disabled) newly coded entries in the
+   * open project the page creates a new PROJECT ITERATION — the server deep-copies
+   * the project into a new one sharing its series UUID, shown under the project
+   * selector. Account-aware: both stores answer /iterate.
    */
-  const backup = new BackupPrefs();
+  const backup = new BackupPrefs("luci-backup-every", "luci-backup-count:", BACKUP_DEFAULT);
   function maybeAutoBackup(): void {
     const every = backup.every;
     if (every <= 0) return;
     if (backup.bump(data.folder) < every) return;
     backup.reset(data.folder);
-    void downloadProjectBackup();
+    void createIteration();
   }
-  async function downloadProjectBackup(): Promise<void> {
-    if (api === null) return;
+  async function createIteration(): Promise<void> {
+    if (api === null || projectId === "") return;
     try {
-      const dump = scopeToProject((await api.exportDb(token)) as StoreBlob, data.folder);
-      downloadText(
-        `kodakool-${data.folder}-${new Date().toISOString().slice(0, 10)}.json`,
-        JSON.stringify(dump, null, 2),
-        "application/json",
-      );
+      await api.iterateProject(token, projectId);
     } catch (e) {
-      barMsg = `auto backup: ${e instanceof Error ? e.message : String(e)}`;
+      barMsg = `auto iteration: ${e instanceof Error ? e.message : String(e)}`;
     }
+  }
+
+  /**
+   * Auto snapshots (configured in the versions popup): every `snapshots.every` newly
+   * coded entries IN THIS DOCUMENT the page stores an `auto` version — the counter
+   * is keyed by the document id, so a fresh document starts fresh.
+   */
+  const snapshots = new BackupPrefs("luci-snap-every", "luci-snap-count:", SNAPSHOT_DEFAULT);
+  function maybeAutoSnapshot(): void {
+    const every = snapshots.every;
+    if (every <= 0 || docId === "") return;
+    if (snapshots.bump(docId) < every) return;
+    snapshots.reset(docId);
+    void snapshot("auto");
   }
 
   function setPopupNote(value: string): void {
@@ -818,6 +813,32 @@
     pop.close();
   }
 
+  /**
+   * Clicking an existing entry's LABEL CHIP while another device is armed RE-CODES
+   * that entry: its device becomes the armed one (note + uid survive) instead of
+   * stacking a second overlapping entry. If the armed device already covers the
+   * span, the clicked entry simply merges away. Same-armed-device clicks are inert.
+   */
+  function recodeToArmed(id: string): void {
+    if (armed === null || mode !== "code") return;
+    const old = entries.find((e) => entryId(key, e) === id);
+    if (old === undefined || (old.device ?? old.code) === armed) return;
+    const next: CodeEntry = {
+      device: armed,
+      line: old.line,
+      ...(old.endLine !== undefined ? { endLine: old.endLine } : {}),
+      range: [old.range[0], old.range[1]],
+      excerpt: old.excerpt,
+      ...(old.uid !== undefined ? { uid: old.uid } : {}),
+      ...(old.note !== undefined ? { note: old.note } : {}),
+    };
+    const geo = livePos.get(id);
+    removeCode(old);
+    if (isDuplicateEntry(entries, next)) return; // the armed device owns the span: merge done
+    if (geo !== undefined) livePos.set(entryId(key, next), geo);
+    writeEntry(next);
+  }
+
   /* ----- title rename (REST patch, then follow the new URL) ----- */
   function startRename(): void {
     renameDraft = data.name;
@@ -876,6 +897,9 @@
         doc: ytext.toString(),
         extensions: [
           EditorView.lineWrapping,
+          // the stock find UI: Ctrl+F / Cmd+F opens it, Enter/F3 walks matches
+          keymap.of(searchKeymap),
+          highlightSelectionMatches(),
           roComp.of(EditorState.readOnly.of(mode === "code")),
           langComp.of(isMd ? mdExtensions() : []),
           // presence: remote cursors/selections + the shared undo stack
@@ -915,6 +939,7 @@
               if (hoverId !== null) hoverId = null;
             },
             (selFrom, selTo) => addEntryFromOffsets(selFrom, selTo, true),
+            recodeToArmed,
           ),
         ],
       }),
@@ -1097,7 +1122,6 @@
       provider = ws;
       ws.on("status", (s: { status: string }) => (wsStatus = s.status));
       ws.on("sync", (isSynced: boolean) => {
-        synced = isSynced;
         // The room is authoritative. Its TEXT is seeded by the server when the room is
         // created (Room.load) — a client-side text seed duplicated the whole body when
         // two tabs observed an empty room at the same moment (issue #10). Entries still
@@ -1168,7 +1192,10 @@
       // the moment the store reports that document — no more permanent missing screen
       if (missing && docs.some((d) => d.project === data.folder && d.name === data.name)) void load();
     });
-    const unsubFolders = watchProjectsLocal((names) => (folders = names));
+    const unsubFolders = watchProjectsLocal((rows) => {
+      folders = rows.map((r) => r.name);
+      projectRows = rows;
+    });
     // local snapshot list follows snapshots taken in other tabs
     const offVersions = accounts?.byId(data.account)?.kind === "local" ? onLocalMutated(scheduleVersionsRefresh) : null;
     // local catalog follows every store change, from this tab AND the other tabs.
@@ -1280,8 +1307,10 @@
             docs={remoteDocs}
             allDocs={docs}
             {projects}
+            {projectRows}
             instr={localCatalog}
             {confirm}
+            {backup}
             account={data.account}
           />
         </Pane>
@@ -1347,12 +1376,12 @@
                   {#each peers as p (p.id)}
                     <span class="peer" style={`background: ${p.color}`}>{p.name}</span>
                   {/each}
-                  <span class="sync" title="Live sync status">
-                    <span class="material-symbols-rounded" aria-hidden="true">
-                      {synced ? "cloud_done" : wsStatus === "connecting" ? "sync" : "cloud_off"}
+                  {#if wsStatus === "disconnected"}
+                    <span class="sync" title="Live sync status">
+                      <span class="material-symbols-rounded" aria-hidden="true">cloud_off</span>
+                      offline
                     </span>
-                    {synced ? "live" : wsStatus === "connecting" ? "connecting…" : "offline"}
-                  </span>
+                  {/if}
                 </div>
                 <DownloadPicker
                   folder={data.folder}
@@ -1366,15 +1395,16 @@
                 <Dialog.Trigger class="pill">
                   <span class="material-symbols-rounded" aria-hidden="true">palette</span>Colors
                 </Dialog.Trigger>
-                <BackupDialog prefs={backup} />
                 <HistoryPanel
                   count={versions.length}
                   {versions}
                   head={headVersion}
                   bind:open={versionsOpen}
+                  every={snapshots.every}
                   onsnapshot={snapshot}
                   onrevert={revertTo}
                   onrename={renameVersion}
+                  onEvery={(n: number) => snapshots.setEvery(n)}
                 />
                 {#if barMsg}<span class="msg err">{barMsg}</span>{/if}
               </div>
@@ -1382,7 +1412,7 @@
             {#if isPdf && tab === "preview"}
               {#if pdfBytes !== null && PdfViewComp !== null}
                 <!-- transitions are element-only: the fade wrapper hosts the lazy PdfView -->
-                <div class="surfacefade" transition:fade={{ duration: 140 }}>
+                <div class="surfacefade">
                   <PdfViewComp
                     bytes={pdfBytes}
                     text={docText}
@@ -1394,6 +1424,7 @@
                     {hoverDevices}
                     {fadeAll}
                     onadd={(from, to) => addEntryFromOffsets(from, to, false)}
+                    onrecode={recodeToArmed}
                     onselect={(r) => (selRange = r)}
                     onpreview={(r, w) => {
                       previewRange = r;
@@ -1403,38 +1434,20 @@
                   />
                 </div>
               {:else}
-                <div class="pdfmissing" transition:fade={{ duration: 140 }}>
-                  no stored PDF for this document — re-upload it to render the pages
-                </div>
+                <div class="pdfmissing">no stored PDF for this document — re-upload it to render the pages</div>
               {/if}
-            {:else if tab === "analysis"}
-              <div class="surfacefade" transition:fade={{ duration: 140 }}>
-                <AnalysisPanel
-                  items={analysis}
-                  total={docText.length}
-                  lines={docStarts.length}
-                  hover={analysisHover}
-                  onhover={(id) => (analysisHover = id)}
-                  onpick={(id) => (analysisScroll = id)}
-                  onjump={jumpTo}
-                  ondelete={(id) => {
-                    const e = entries.find((x) => entryId(key, x) === id);
-                    if (e !== undefined) removeCode(e);
-                  }}
-                />
-              </div>
             {/if}
-            <!-- the CodeMirror host is NEVER unmounted (see CodingDoc): Analysis and Preview hide it -->
+            <!-- the CodeMirror host is NEVER unmounted (see CodingDoc): the PDF Preview hides it -->
             <div
               class="editorrow"
-              class:hidden={tab === "analysis" || (isPdf && tab === "preview")}
+              class:hidden={isPdf && tab === "preview"}
               data-hover-device={hoverDevice ?? undefined}
               data-fade={fadeAll ? "all" : undefined}
             >
               <div
                 id="editor"
                 class="editor"
-                class:hidden={tab === "analysis" || (isPdf && tab === "preview")}
+                class:hidden={isPdf && tab === "preview"}
                 class:minimapon={showMinimap}
                 class:arm={armed !== null}
                 class:smartsel={smart}

@@ -67,6 +67,10 @@ export function uploadTo(selector: string, ...files: File[]): void {
 /** Wipe every project (the server cascades docs + entries + PDFs + catalogs). */
 export async function resetArticles(): Promise<void> {
   localBackend();
+  // auto-backup/auto-snapshot counters ride localStorage — drop them so a long
+  // spec run can never fire an iteration or snapshot at a fragile moment
+  for (const k of Object.keys(localStorage))
+    if (k.startsWith("luci-backup-count:") || k.startsWith("luci-snap-count:")) localStorage.removeItem(k);
   // a previous page's unmount autosave flush may race here: re-pass until empty
   for (let pass = 0; pass < 6; pass++) {
     const projects = await listProjects();

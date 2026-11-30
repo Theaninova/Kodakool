@@ -2,6 +2,8 @@
   import { ScrollArea } from "bits-ui";
   import "material-symbols/rounded.css";
   import CatalogTree from "$lib/coding/CatalogTree.svelte";
+  import { openRowMenu } from "$lib/coding/context-menu";
+  import RowMenu from "$lib/coding/RowMenu.svelte";
   import type { CatalogView } from "$lib/coding/catalog-view";
   import type { ConfirmAsk } from "$lib/coding/confirm.svelte";
   import {
@@ -220,14 +222,27 @@
       <div class="catbody">
         <div class="cathd">
           <div class="cathead">
-            <button
-              type="button"
-              class="cattool addcode"
-              title={armed === null ? "Add a new code (top level)" : "Add a new code under the armed device"}
-              onclick={addStoredTop}
-            >
-              <span class="material-symbols-rounded" aria-hidden="true">add</span>New code
-            </button>
+            {#if localCatalog !== null}
+              <RowMenu
+                items={[
+                  { label: "Export JSON", icon: "file_download", onSelect: exportCatJson },
+                  { label: "Export .qdc", icon: "file_download", onSelect: exportCatQdc },
+                ]}
+              >
+                {#snippet trigger({ props })}
+                  <button
+                    type="button"
+                    class="cattool"
+                    aria-label="Export catalog"
+                    title="Export frame devices as JSON or .qdc"
+                    {...props}
+                    onclick={(e) => openRowMenu(e.currentTarget as HTMLElement)}
+                  >
+                    <span class="material-symbols-rounded" aria-hidden="true">file_download</span>Export...
+                  </button>
+                {/snippet}
+              </RowMenu>
+            {/if}
             <button
               type="button"
               class="cattool"
@@ -244,19 +259,23 @@
               onchange={(e) => void importCat(e)}
             />
             {#if localCatalog !== null}
-              <button type="button" class="cattool" onclick={exportCatJson} title="Export frame devices as JSON">
-                <span class="material-symbols-rounded" aria-hidden="true">file_download</span>JSON
-              </button>
-              <button type="button" class="cattool" onclick={exportCatQdc} title="Export frame devices as .qdc (lossy)">
-                <span class="material-symbols-rounded" aria-hidden="true">file_download</span>.qdc
-              </button>
               <button type="button" class="cattool danger" onclick={askRemoveCatalog} title="Discard the local catalog">
-                Remove catalog
+                Clear
               </button>
             {/if}
           </div>
         </div>
         {#if catIoMsg}<p class="catio">{catIoMsg}</p>{/if}
+        <button
+          type="button"
+          class="phantom"
+          aria-label="New code"
+          title={armed === null ? "Add a new code (top level)" : "Add a new code under the armed device"}
+          onclick={addStoredTop}
+        >
+          <span class="pcaret" aria-hidden="true"></span>
+          <span class="pnum material-symbols-rounded" aria-hidden="true">add</span>
+        </button>
         <CatalogTree
           {catalog}
           selected={armed}
@@ -339,6 +358,42 @@
       border-color: #b3261e;
     }
   }
+  /* the "New code" phantom: an empty placeholder slot at the top of the device
+     list — the same box + border as a .tnode row, the placeholder line read as
+     an INWARD dashed outline (like .dinside) so the row border stays shared */
+  .phantom {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    border: 1px solid var(--surface, white);
+    outline: 2px dashed color-mix(in srgb, var(--outline, #888) 60%, transparent);
+    outline-offset: -2px;
+    background: transparent;
+    color: var(--on-surface-variant, #666);
+    opacity: 0.6;
+    font: inherit;
+    cursor: pointer;
+
+    &:hover {
+      opacity: 1;
+      color: var(--on-surface);
+      background: color-mix(in srgb, var(--primary, #6750a4) 12%, transparent);
+    }
+
+    .pcaret {
+      width: 0.9rem;
+      flex: none;
+    }
+    /* the + rides the tag slot with the same metrics as a row's trailing
+       .menubtn, so the slot lands at row height */
+    .pnum {
+      font-size: 1rem;
+      padding: 0.1rem;
+      color: var(--primary, #6750a4);
+    }
+  }
+
   .catfile {
     display: none;
   }

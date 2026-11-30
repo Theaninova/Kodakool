@@ -319,6 +319,9 @@
   }
   .caret {
     width: 0.9rem;
+    align-self: center;
+    margin-left: 6px;
+    margin-bottom: 2px;
     flex: none;
     text-align: center;
     font-size: 1.1rem;
@@ -363,6 +366,7 @@
     flex: none;
     font: inherit;
     font-variant-numeric: inherit;
+    align-self: center;
     padding: 0 0.15rem;
     border: 0;
     border-radius: 4px;
@@ -377,6 +381,7 @@
      in the layout's themeCss — rows render it inline at the right edge) */
   .tnode .menubtn {
     flex: none;
+    align-self: center;
     opacity: 0.55;
   }
   .tnode:hover .menubtn {
@@ -388,10 +393,21 @@
   .grip {
     width: 1rem;
     flex: none;
+    align-self: center;
     text-align: center;
     font-size: 1rem;
     cursor: grab;
     color: var(--on-surface-variant, #888);
+  }
+  /* hover + selection fill the row with its solid marker color — the gray
+     caret/grip/menu glyphs must follow the row's ink or they drown in it */
+  .tnode:hover .caret,
+  .tnode:hover .grip,
+  .tnode:hover .menubtn,
+  .tnode.sel .caret,
+  .tnode.sel .grip,
+  .tnode.sel .menubtn {
+    color: inherit;
   }
   /* the drop placement read from the pointer's zone on the hovered row:
      edge lines land the code beside the row; the nested look (tinted fill +

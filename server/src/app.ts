@@ -167,7 +167,7 @@ export function createApp({ cfg, db, kdf, rooms }: AppDeps): Hono {
     const u = me(c);
     const rows = db
       .prepare(
-        `SELECT p.id, p.owner, p.name, p.created, p.subs,
+        `SELECT p.id, p.owner, p.name, p.created, p.subs, p.series,
            CASE WHEN p.owner = ? THEN 'owner' ELSE 'member' END AS role,
            (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id) AS docs,
            (SELECT u2.name FROM users u2 WHERE u2.id = p.owner) AS owner_name
@@ -180,6 +180,7 @@ export function createApp({ cfg, db, kdf, rooms }: AppDeps): Hono {
       owner: string;
       name: string;
       subs: string;
+      series: string;
       role: string;
       docs: number;
       owner_name: string | null;
@@ -193,6 +194,7 @@ export function createApp({ cfg, db, kdf, rooms }: AppDeps): Hono {
         role: p.role,
         docs: p.docs,
         subs: parseJson<string[]>(p.subs, []),
+        series: p.series === "" ? p.id : p.series,
       })),
     });
   });
@@ -206,9 +208,15 @@ export function createApp({ cfg, db, kdf, rooms }: AppDeps): Hono {
     const taken = db.prepare("SELECT id FROM projects WHERE owner = ? AND name = ?").get(u.id, name);
     if (taken) return c.json({ error: `"${name}" already exists` }, 409);
     const id = crypto.randomUUID();
-    db.prepare("INSERT INTO projects (id, owner, name, created) VALUES (?, ?, ?, ?)").run(id, u.id, name, Date.now());
+    db.prepare("INSERT INTO projects (id, owner, name, created, series) VALUES (?, ?, ?, ?, ?)").run(
+      id,
+      u.id,
+      name,
+      Date.now(),
+      id,
+    );
     storeEvents.emit({ kind: "project", project: id });
-    return c.json({ id, name, owner: u.id, ownerName: u.name, role: "owner", docs: 0, subs: [] }, 201);
+    return c.json({ id, name, owner: u.id, ownerName: u.name, role: "owner", docs: 0, subs: [], series: id }, 201);
   });
 
   /** the project's registered subfolder paths (the tree's folder registry) */
@@ -238,7 +246,10 @@ export function createApp({ cfg, db, kdf, rooms }: AppDeps): Hono {
       return c.json({ error: `"${name}" already exists` }, 409);
     db.prepare("UPDATE projects SET name = ? WHERE id = ?").run(name, p.id);
     storeEvents.emit({ kind: "project", project: p.id });
-    const subs = db.prepare("SELECT subs FROM projects WHERE id = ?").get(p.id) as { subs: string };
+    const row = db.prepare("SELECT subs, series FROM projects WHERE id = ?").get(p.id) as {
+      subs: string;
+      series: string;
+    };
     const docs = db.prepare("SELECT COUNT(*) AS n FROM documents WHERE project_id = ?").get(p.id) as { n: number };
     return c.json({
       id: p.id,
@@ -247,8 +258,96 @@ export function createApp({ cfg, db, kdf, rooms }: AppDeps): Hono {
       ownerName: "",
       role: "owner",
       docs: docs.n,
-      subs: parseJson<string[]>(subs.subs, []),
+      subs: parseJson<string[]>(row.subs, []),
+      series: row.series === "" ? p.id : row.series,
     });
+  });
+
+  /**
+   * Create a project ITERATION: a full copy of the project (documents + entries +
+   * PDF bytes + room states + catalog + subfolders) as a brand-new project sharing
+   * the source's `series` UUID. Internally iterations are ordinary projects — the
+   * UI groups them by series and treats them as the project's version line.
+   */
+  app.post("/api/projects/:id/iterate", async (c) => {
+    const u = me(c);
+    const p = projectAccess(db, c.req.param("id"), u.id);
+    if (!p) return c.json({ error: "not found" }, 404);
+    if (p.owner !== u.id) return c.json({ error: "only the owner can iterate a project" }, 403);
+    const own = db.prepare("SELECT subs, series FROM projects WHERE id = ?").get(p.id) as {
+      subs: string;
+      series: string;
+    };
+    const series = own.series === "" ? p.id : own.series;
+    const names = new Set(
+      (db.prepare("SELECT name FROM projects WHERE owner = ?").all(u.id) as { name: string }[]).map((r) => r.name),
+    );
+    const base = p.name.replace(/ \(v\d+\)$/, "");
+    let n = 2;
+    let name = `${base} (v${n})`;
+    while (names.has(name)) name = `${base} (v${++n})`;
+    const id = crypto.randomUUID();
+    const copyDocs = new Map<string, string>();
+    try {
+      db.exec("BEGIN");
+      db.prepare("INSERT INTO projects (id, owner, name, subs, created, series) VALUES (?, ?, ?, ?, ?, ?)").run(
+        id,
+        u.id,
+        name,
+        own.subs,
+        Date.now(),
+        series,
+      );
+      // shortcut: the copy takes the last PERSISTED room state (rooms persist on a
+      // ~400ms debounce) — a click coded microseconds ago is not in the iteration
+      const docs = db
+        .prepare("SELECT id, name, folder, kind, text, codes, versions, updated FROM documents WHERE project_id = ?")
+        .all(p.id) as DocRowLike[];
+      for (const d of docs) {
+        const nid = crypto.randomUUID();
+        copyDocs.set(d.id, nid);
+        db.prepare(
+          "INSERT INTO documents (id, project_id, name, folder, kind, text, codes, versions, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ).run(nid, id, d.name, d.folder, d.kind, d.text, d.codes, d.versions, d.updated);
+      }
+      for (const [oldId, newId] of copyDocs) {
+        const st = db.prepare("SELECT state FROM doc_states WHERE doc_id = ?").get(oldId) as
+          { state: Uint8Array } | undefined;
+        if (st)
+          db.prepare("INSERT INTO doc_states (doc_id, state, updated) VALUES (?, ?, ?)").run(
+            newId,
+            st.state,
+            Date.now(),
+          );
+        const pdf = db.prepare("SELECT bytes FROM pdfs WHERE doc_id = ?").get(oldId) as
+          { bytes: Uint8Array } | undefined;
+        if (pdf)
+          db.prepare("INSERT INTO pdfs (doc_id, bytes, updated) VALUES (?, ?, ?)").run(newId, pdf.bytes, Date.now());
+      }
+      const cat = db.prepare("SELECT data, updated FROM catalogs WHERE project_id = ?").get(p.id) as
+        { data: string; updated: number } | undefined;
+      if (cat)
+        db.prepare("INSERT INTO catalogs (project_id, data, updated) VALUES (?, ?, ?)").run(id, cat.data, cat.updated);
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      return c.json({ error: `iterate failed: ${e instanceof Error ? e.message : String(e)}` }, 400);
+    }
+    storeEvents.emit({ kind: "project", project: id });
+    storeEvents.emit({ kind: "docs", project: id });
+    return c.json(
+      {
+        id,
+        name,
+        owner: u.id,
+        ownerName: "",
+        role: "owner",
+        docs: copyDocs.size,
+        subs: parseJson<string[]>(own.subs, []),
+        series,
+      },
+      201,
+    );
   });
 
   app.delete("/api/projects/:id", (c) => {
@@ -350,7 +449,7 @@ export function createApp({ cfg, db, kdf, rooms }: AppDeps): Hono {
   app.get("/api/export", (c) => {
     me(c);
     const users = db.prepare("SELECT id, email, name, pass, oidc_iss, oidc_sub, created FROM users").all();
-    const projects = db.prepare("SELECT id, owner, name, subs, created FROM projects").all();
+    const projects = db.prepare("SELECT id, owner, name, subs, series, created FROM projects").all();
     const members = db.prepare("SELECT project_id, user_id, role FROM members").all();
     const documents = db
       .prepare("SELECT id, project_id, name, folder, kind, text, codes, versions, updated FROM documents")
@@ -384,13 +483,15 @@ export function createApp({ cfg, db, kdf, rooms }: AppDeps): Hono {
           "INSERT INTO users (id, email, name, pass, oidc_iss, oidc_sub, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
         ).run(u.id, u.email ?? null, u.name, u.pass ?? null, u.oidc_iss ?? null, u.oidc_sub ?? null, u.created);
       for (const p of blob.projects)
-        db.prepare("INSERT INTO projects (id, owner, name, subs, created) VALUES (?, ?, ?, ?, ?)").run(
+        db.prepare("INSERT INTO projects (id, owner, name, subs, created, series) VALUES (?, ?, ?, ?, ?, ?)").run(
           p.id,
           p.owner,
           p.name,
           // exports carry subs as the raw column string: re-stringify only real arrays
           JSON.stringify(Array.isArray(p.subs) ? p.subs : parseJson<string[]>(p.subs as unknown as string, [])),
           p.created,
+          // old blobs predate the series column: every project is its own line
+          p.series ?? p.id,
         );
       for (const m of blob.members)
         db.prepare("INSERT INTO members (project_id, user_id, role) VALUES (?, ?, ?)").run(
@@ -677,7 +778,7 @@ interface ExportBlob {
     oidc_sub: string | null;
     created: number;
   }[];
-  projects: { id: string; owner: string; name: string; subs?: string[]; created: number }[];
+  projects: { id: string; owner: string; name: string; subs?: string[]; created: number; series?: string }[];
   members: { project_id: string; user_id: string; role: string }[];
   documents: {
     id: string;

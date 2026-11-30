@@ -108,6 +108,13 @@ export function applyMigrations(db: Db): void {
   } catch {
     /* column already present */
   }
+  try {
+    db.exec("ALTER TABLE projects ADD COLUMN series TEXT NOT NULL DEFAULT ''");
+  } catch {
+    /* column already present */
+  }
+  // every project is its own iteration series until an iteration links them
+  db.exec("UPDATE projects SET series = id WHERE series = '' OR series IS NULL");
 }
 
 /** create the schema + apply additive migrations (used by every engine opener) */

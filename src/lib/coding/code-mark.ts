@@ -216,6 +216,7 @@ export function codingMarks(
   onTagHover?: (id: string | null) => void,
   onMarkHover?: (id: string | null) => void,
   onAdd?: (from: number, to: number) => void,
+  onTagClick?: (id: string) => void,
 ) {
   return [
     marksField,
@@ -227,7 +228,15 @@ export function codingMarks(
         // whatever selection happens to be live
         if (_event.button !== 0) return false;
         const r = view.state.selection.main;
-        if (!r.empty) onAdd?.(r.from, r.to);
+        if (!r.empty) {
+          onAdd?.(r.from, r.to);
+          return false;
+        }
+        // a plain click that landed on a mark's label chip carries no selection:
+        // report the chip so an armed device can RE-CODE that entry's device
+        const chip = _event.target instanceof Element ? _event.target.closest(".cm-tag") : null;
+        const id = chip?.getAttribute("data-tag-entry");
+        if (id !== null && id !== undefined) onTagClick?.(id);
         return false;
       },
       // hover must be resolved on mousemove, not mouseover: every hot-state change

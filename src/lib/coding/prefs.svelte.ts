@@ -47,12 +47,6 @@ export class ColorPrefs {
   /** app-wide surface/primary tokens derived from the current source */
   readonly tokens = $derived(themeTokens(this.themeSource));
 
-  reset(): void {
-    this.themeSource = THEME_SOURCE;
-    this.chromaAdj = 0;
-    this.toneAdj = 0;
-  }
-
   constructor() {
     if (typeof localStorage !== "undefined") {
       $effect(() => {

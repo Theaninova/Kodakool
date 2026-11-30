@@ -17,21 +17,37 @@
     versions,
     head,
     open = $bindable(false),
+    every = 0,
     onsnapshot,
     onrevert,
     onrename,
+    onEvery,
   }: {
     count: number;
     versions: ArticleVersion[];
     head: string | null;
     open?: boolean;
+    /** newly coded entries between two automatic snapshots; 0 = disabled */
+    every?: number;
     onsnapshot: (label: string) => void;
     onrevert: (v: ArticleVersion) => void;
     onrename: (v: ArticleVersion, label: string) => void;
+    onEvery?: (n: number) => void;
   } = $props();
 
   /** snapshot under the dot cursor — the panel's text preview */
   let preview = $state<ArticleVersion | null>(null);
+  /** the auto-snapshot input's draft, committed (and clamped) on change */
+  let snapDraft = $state("");
+  // re-fill on every open (the stored value may change meanwhile)
+  $effect(() => {
+    if (open) snapDraft = String(every);
+  });
+  function commitEvery(): void {
+    const n = Number(snapDraft);
+    if (onEvery !== undefined && Number.isInteger(n) && n >= 0) onEvery(n);
+    else snapDraft = String(every);
+  }
   // a component function must stay UNproxied — a $state proxy wraps it and the mounted
   // component loses its init context (effect_orphan on a cold/reloaded module graph)
   let HistoryGraphComp = $state.raw<typeof import("$lib/coding/HistoryGraph.svelte").default | null>(null);
@@ -58,6 +74,24 @@
       {/if}
       {#if preview !== null}
         <pre class="vprev" aria-label="Preview of {snapshotLabel(preview)}">{preview.text}</pre>
+      {/if}
+      {#if onEvery !== undefined}
+        <div class="vauto">
+          <label for="vsnapauto">Auto snapshot every</label>
+          <input
+            id="vsnapauto"
+            class="vsnapin"
+            type="number"
+            min="0"
+            max="100000"
+            step="1"
+            bind:value={snapDraft}
+            aria-label="Auto snapshot every N codings (0 disables)"
+            onchange={commitEvery}
+          />
+          <span class="vunit">codings</span>
+          {#if every === 0}<span class="voff">disabled</span>{/if}
+        </div>
       {/if}
     </Popover.Content>
   </Popover.Portal>
@@ -106,6 +140,30 @@
       background: var(--surface-variant, #eee);
       border: 1px solid var(--outline, #888);
       border-radius: 8px;
+    }
+
+    .vauto {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding-top: 0.45rem;
+      border-top: 1px solid var(--outline, #ccc);
+      font-size: 0.8rem;
+      color: var(--on-surface-variant, #666);
+    }
+
+    .vsnapin {
+      font: inherit;
+      width: 4.5rem;
+      padding: 0.2rem 0.4rem;
+      border: 1px solid var(--outline, #888);
+      border-radius: 8px;
+      background: var(--surface, white);
+      color: var(--on-surface, #111);
+    }
+
+    .voff {
+      color: #b3261e;
     }
   }
 </style>

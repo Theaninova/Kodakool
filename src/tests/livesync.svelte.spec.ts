@@ -75,7 +75,7 @@ describe("live store sync (worker broadcast)", () => {
   it("a project created by RAW REST reaches the tree watchers", async () => {
     const { token } = await ensureLocalSession();
     const seen: string[][] = [];
-    const off = watchProjectsLocal((names) => seen.push([...names]));
+    const off = watchProjectsLocal((projects) => seen.push(projects.map((p) => p.name)));
     const res = await localFetch(`${LOCAL_BASE}/api/projects`, {
       method: "POST",
       headers: auth(token),

@@ -56,6 +56,8 @@
     /** selection/preview fade (the CSS hover rules switch off under it) */
     fadeAll?: boolean;
     onadd: (from: number, to: number) => void;
+    /** clicking a chip (while the parent has a device armed) re-codes that entry's device */
+    onrecode?: (id: string) => void;
     onselect: (r: Range | null) => void;
     /** smart-click preview span (rendered by the parent as pseudo coverage); the
      * second argument is the word a smart drag from the anchor would snap to */
@@ -835,7 +837,8 @@
                   data-device={c.device ?? undefined}
                   style="--tag:{c.col}; --tag-d:{c.colD}; --tag-on:{c.on}; --tag-on-d:{c.onD};"
                   onmouseenter={() => props.onhovermark(c.id)}
-                  onmouseleave={() => props.onhovermark(null)}>{c.label}</span
+                  onmouseleave={() => props.onhovermark(null)}
+                  onclick={() => props.onrecode?.(c.id)}>{c.label}</span
                 >
               {/each}
             </div>

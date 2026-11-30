@@ -1,4 +1,4 @@
-import { page, userEvent } from "vitest/browser";
+import { page } from "vitest/browser";
 import { afterAll, describe, expect, it } from "vitest";
 import { render } from "vitest-browser-svelte";
 import ColorProvider from "./ColorProvider.svelte";
@@ -12,90 +12,45 @@ function renderColors() {
   return render(ColorPanel, {}, { wrapper: ColorProvider });
 }
 
-const colorInput = () => page.getByLabelText("base color");
-// the bar renders chroma before tone
-const chromaSlider = () => page.getByRole("slider").first();
-const toneSlider = () => page.getByRole("slider").nth(1);
-
 function stored(): Record<string, unknown> | null {
   const raw = localStorage.getItem(COLORS_KEY);
   return raw === null ? null : JSON.parse(raw);
 }
 
 afterAll(() => localStorage.removeItem(COLORS_KEY));
+localStorage.removeItem(COLORS_KEY);
 
-describe("colors page", () => {
-  it("shows the theme tokens derived from the current source color", async () => {
+describe("colors panel", () => {
+  it("offers the dark/light toggle and the accent presets", async () => {
     renderColors();
 
     await expect.element(page.getByRole("heading", { level: 2, name: "Colors" })).toBeInTheDocument();
-    await expect.poll(() => document.querySelectorAll(".token").length).toBe(9);
-
-    const source = (document.querySelector('input[type="color"]') as HTMLInputElement).value;
-    const tokens = themeTokens(source);
-    await expect.element(page.getByText(tokens.light.primary).first()).toBeInTheDocument();
-    await expect.element(page.getByText(tokens.dark.primary).first()).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "switch color theme" })).toBeInTheDocument();
+    await expect.poll(() => document.querySelectorAll(".accent").length).toBe(5);
+    // the theme's own source color is the preset marked pressed
+    await expect
+      .element(page.getByRole("button", { name: `Accent Indigo`, exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    expect(themeTokens(THEME_SOURCE).light.primary).toBeTruthy();
   });
 
-  it("re-tints every token swatch when the base color changes", async () => {
-    renderColors();
-    const before = themeTokens((document.querySelector('input[type="color"]') as HTMLInputElement).value);
-
-    await colorInput().fill("#c00000");
-
-    await expect.element(page.getByText("#c00000").first()).toBeInTheDocument();
-    await expect.element(page.getByText(themeTokens("#c00000").light.primary).first()).toBeInTheDocument();
-    await expect.element(page.getByText(before.light.primary).first()).not.toBeInTheDocument();
-  });
-
-  it("adjusts marker chroma and tone through the sliders", async () => {
+  it("re-tints the theme when an accent is picked, and persists the pick", async () => {
     const { wrapper } = renderColors();
+    const before = themeTokens(THEME_SOURCE);
 
-    await chromaSlider().element().focus();
-    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
-    await toneSlider().element().focus();
-    await userEvent.keyboard("{ArrowLeft}");
+    await page.getByRole("button", { name: "Accent Blue", exact: true }).click();
 
-    await expect.element(chromaSlider()).toHaveValue("2");
-    await expect.element(toneSlider()).toHaveValue("-1");
-    await expect.element(page.getByText("+2")).toBeInTheDocument();
-    expect(wrapper.prefs.chromaAdj).toBe(2);
-    expect(wrapper.prefs.toneAdj).toBe(-1);
-  });
+    await expect
+      .element(page.getByRole("button", { name: "Accent Blue", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(page.getByRole("button", { name: "Accent Indigo", exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
+    expect(wrapper.prefs.themeSource).toBe("#0061a4");
+    expect(themeTokens("#0061a4").light.primary).not.toBe(before.light.primary);
+    await expect.poll(() => stored()?.source).toBe("#0061a4");
 
-  it("restores every control with reset all", async () => {
-    const { wrapper } = renderColors();
-
-    await colorInput().fill("#00b050");
-    await chromaSlider().element().focus();
-    await userEvent.keyboard("{ArrowRight}");
-    await expect.element(page.getByText("#00b050")).toBeInTheDocument();
-
-    await page.getByRole("button", { name: "Reset all" }).click();
-
-    await expect.element(colorInput()).toHaveValue(THEME_SOURCE);
-    await expect.element(chromaSlider()).toHaveValue("0");
-    expect(wrapper.prefs.themeSource).toBe(THEME_SOURCE);
-    expect(wrapper.prefs.chromaAdj).toBe(0);
-  });
-
-  it("previews the marker palette for the sample codes", async () => {
-    renderColors();
-
-    await expect.poll(() => document.querySelectorAll(".palette li").length).toBe(8);
-    // every sample code is previewed once in the light and once in the dark scheme
-    await expect.poll(() => document.querySelectorAll(".palette .chip").length).toBe(16);
-    for (const code of ["1.1", "2.1", "3.1", "4.1", "5.1", "6.1", "7.1", "8.1"]) {
-      await expect.element(page.getByText(code, { exact: true }).first()).toBeInTheDocument();
-    }
-  });
-
-  it("persists the color preferences to localStorage", async () => {
-    renderColors();
-
-    await chromaSlider().element().focus();
-    await userEvent.keyboard("{ArrowRight}");
-
-    await expect.poll(() => stored()?.chromaAdj).toBe(1);
+    await page.getByRole("button", { name: "Accent Indigo", exact: true }).click();
+    await expect.poll(() => stored()?.source).toBe(THEME_SOURCE);
   });
 });

@@ -356,8 +356,93 @@ h1 {
   }
 }
 
-/* tab-content fade wrapper (transitions are element-only, so the PdfView /
-     AnalysisPanel components ride inside it): fills the column like the editor */
+/* find panel (Ctrl+F): the stock CodeMirror panel re-styled with the app
+   tokens. Every selector is ONE full :global() — the panel's DOM is CodeMirror's
+   own (no scope hash), so nothing may sit outside the :global() part (nested
+   element/attr selectors under :global get scope-classed and match nothing).
+   Replace row: @codemirror/search omits it while the state is readOnly (the
+   Coding tab), so it never renders there at all; the display:none rules below
+   only cover a panel left open across an Edit→Coding tab switch. */
+:global(.editor .cm-panel.cm-search) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  box-sizing: border-box;
+  padding: 0.4rem 0.5rem;
+  background: var(--surface-container, #f2f2f2);
+  color: var(--on-surface, #1c1b1f);
+  font-family: inherit;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  border-bottom: 1px solid var(--outline-variant, #cac4d0);
+}
+
+:global(.editor .cm-panel.cm-search .cm-textfield) {
+  flex: 1 1 8rem;
+  min-width: 4rem;
+  font: inherit;
+  color: var(--on-surface, #1c1b1f);
+  background: var(--surface, white);
+  border: 1px solid var(--outline-variant, #cac4d0);
+  border-radius: 4px;
+  padding: 0.15rem 0.4rem;
+}
+:global(.editor .cm-panel.cm-search .cm-textfield:focus) {
+  outline: 2px solid var(--primary, #6750a4);
+  outline-offset: -1px;
+}
+
+/* next / previous / all / replace / replace all + the quiet × close */
+:global(.editor .cm-panel.cm-search .cm-button),
+:global(.editor .cm-panel.cm-search button[name="close"]) {
+  font: inherit;
+  color: var(--on-surface, #1c1b1f);
+  background: var(--surface, white);
+  border: 1px solid var(--outline-variant, #cac4d0);
+  border-radius: 4px;
+  padding: 0.15rem 0.5rem;
+  cursor: pointer;
+}
+:global(.editor .cm-panel.cm-search .cm-button:hover),
+:global(.editor .cm-panel.cm-search button[name="close"]:hover) {
+  color: var(--primary, #6750a4);
+  border-color: var(--primary, #6750a4);
+}
+:global(.editor .cm-panel.cm-search .cm-button:focus-visible),
+:global(.editor .cm-panel.cm-search button[name="close"]:focus-visible) {
+  outline: 2px solid var(--primary, #6750a4);
+  outline-offset: -1px;
+}
+:global(.editor .cm-panel.cm-search button[name="close"]) {
+  padding: 0 0.45rem;
+  font-size: 1rem;
+  border: none;
+  background: transparent;
+}
+
+/* match case / regexp / by word: checkbox + label pairs */
+:global(.editor .cm-panel.cm-search label) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+:global(.editor .cm-panel.cm-search input[type="checkbox"]) {
+  accent-color: var(--primary, #6750a4);
+}
+
+/* readOnly (Coding tab): replace could never write, so the row that survived
+   from a panel opened on the Edit tab goes away (the row's br too) */
+:global(.cm-editor:has(.cm-content[contenteditable="false"]) .cm-search [name="replace"]),
+:global(.cm-editor:has(.cm-content[contenteditable="false"]) .cm-search [name="replaceAll"]),
+:global(.cm-editor:has(.cm-content[contenteditable="false"]) .cm-search br) {
+  display: none;
+}
+
+/* tab-content fade wrapper (transitions are element-only, so the lazy PdfView
+     rides inside it): fills the column like the editor */
 .surfacefade {
   display: flex;
   flex-direction: column;

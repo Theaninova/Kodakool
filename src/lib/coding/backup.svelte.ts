@@ -1,11 +1,14 @@
 /**
- * Auto-backup preferences (issue: automatic backup downloads): after every
- * `every` newly coded entries the coding page downloads a fresh project backup;
- * 0 disables the feature. The per-project counter survives reloads.
+ * The generic "every N newly coded entries" auto preference with a per-target
+ * counter that survives reloads. Two consumers:
+ * - project iterations (`luci-backup-*`): every N codings in a project the app
+ *   deep-copies it into a new iteration; 0 disables (default) — iterating clones
+ *   a whole project, so it stays opt-in.
+ * - automatic snapshots (`luci-snap-*`, per document, configured in the versions
+ *   popup): every N codings of a document the page stores an `auto` version.
  */
-const EVERY_KEY = "luci-backup-every";
-const COUNT_PREFIX = "luci-backup-count:";
-export const BACKUP_DEFAULT = 50;
+export const BACKUP_DEFAULT = 0;
+export const SNAPSHOT_DEFAULT = 30;
 
 function num(key: string, fallback: number): number {
   const v = Number(localStorage.getItem(key));
@@ -13,23 +16,31 @@ function num(key: string, fallback: number): number {
 }
 
 export class BackupPrefs {
-  /** newly coded entries between two automatic project backups; 0 = disabled */
-  every = $state(num(EVERY_KEY, BACKUP_DEFAULT));
+  /** newly coded entries between two automatic actions; 0 = disabled */
+  every = $state(0);
+
+  constructor(
+    private readonly everyKey: string,
+    private readonly countPrefix: string,
+    private readonly fallback: number,
+  ) {
+    this.every = num(everyKey, fallback);
+  }
 
   setEvery(n: number): void {
-    this.every = Number.isInteger(n) && n >= 0 ? n : BACKUP_DEFAULT;
-    localStorage.setItem(EVERY_KEY, String(this.every));
+    this.every = Number.isInteger(n) && n >= 0 ? n : this.fallback;
+    localStorage.setItem(this.everyKey, String(this.every));
   }
-  count(folder: string): number {
-    return num(COUNT_PREFIX + folder, 0);
+  count(target: string): number {
+    return num(this.countPrefix + target, 0);
   }
-  /** one more coding in `folder`; returns the counter after the increment */
-  bump(folder: string): number {
-    const n = this.count(folder) + 1;
-    localStorage.setItem(COUNT_PREFIX + folder, String(n));
+  /** one more coding in `target`; returns the counter after the increment */
+  bump(target: string): number {
+    const n = this.count(target) + 1;
+    localStorage.setItem(this.countPrefix + target, String(n));
     return n;
   }
-  reset(folder: string): void {
-    localStorage.setItem(COUNT_PREFIX + folder, "0");
+  reset(target: string): void {
+    localStorage.setItem(this.countPrefix + target, "0");
   }
 }

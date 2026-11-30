@@ -115,7 +115,7 @@ describe("root page — opening the app", () => {
 
     await page.getByRole("button", { name: "Colors" }).click();
     await expect.element(page.getByRole("dialog", { name: "Colors" })).toBeInTheDocument();
-    await expect.element(page.getByLabelText("base color")).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Accent Blue" })).toBeInTheDocument();
     await page.getByRole("button", { name: "Close colors" }).click();
     await expect.element(page.getByRole("dialog", { name: "Colors" })).not.toBeInTheDocument();
   });

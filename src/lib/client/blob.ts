@@ -2,7 +2,7 @@
 export interface StoreBlob {
   version: number;
   users: { id: string; email?: string | null; name?: string; created?: number }[];
-  projects: { id: string; owner?: string; name: string; subs?: string; created?: number }[];
+  projects: { id: string; owner?: string; name: string; subs?: string; series?: string; created?: number }[];
   members: { project_id: string; user_id: string }[];
   documents: {
     id: string;

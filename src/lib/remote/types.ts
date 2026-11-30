@@ -27,6 +27,8 @@ export const remoteProjectSchema = z.object({
   role: z.enum(["owner", "member"]),
   docs: z.number().int().min(0),
   subs: z.array(z.string()).default([]),
+  /** the iteration lineage UUID: projects sharing it are versions of one project */
+  series: z.string().default(""),
 });
 
 export const remoteDocSummarySchema = z.object({

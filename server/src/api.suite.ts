@@ -623,6 +623,81 @@ export function runApiSuite(newDb: () => Db | Promise<Db>): void {
       const back = (await (await h.request("/api/projects", { headers: json(tok) })).json()) as any;
       expect(back.projects.find((p: any) => p.id === pid).subs).toEqual(["sources"]);
     });
+
+    it("iterates a project: a full copy under the same series", async () => {
+      const h = await app();
+      const tok = await register(h, "it@b.de");
+      const pid = await proj(h, tok, "study");
+      const doc = (await (
+        await h.request(`/api/projects/${pid}/docs`, {
+          method: "POST",
+          headers: json(tok),
+          body: JSON.stringify({ name: "a.txt", text: "hello", kind: "pdf" }),
+        })
+      ).json()) as any;
+      await h.request(`/api/docs/${doc.id}/pdf`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${tok}` },
+        body: new Uint8Array([7, 8]) as BodyInit,
+      });
+      await h.request(`/api/docs/${doc.id}`, {
+        method: "PUT",
+        headers: json(tok),
+        body: JSON.stringify({ codes: [{ line: 1, range: [0, 2], excerpt: "he" }] }),
+      });
+      await h.request(`/api/projects/${pid}/catalog`, {
+        method: "PUT",
+        headers: json(tok),
+        body: JSON.stringify({ data: { version: 1, title: "c", devices: [] } }),
+      });
+      await h.request(`/api/projects/${pid}/subs`, {
+        method: "PUT",
+        headers: json(tok),
+        body: JSON.stringify({ subs: ["src"] }),
+      });
+
+      const iter = (await (
+        await h.request(`/api/projects/${pid}/iterate`, { method: "POST", headers: json(tok), body: "{}" })
+      ).json()) as any;
+      expect(iter.id).not.toBe(pid);
+      expect(iter.name).toBe("study (v2)");
+      expect(iter.series).toBe(pid);
+
+      // the copy carries documents + entries + pdf bytes + catalog + subs
+      const list = (await (await h.request(`/api/projects/${iter.id}/docs`, { headers: json(tok) })).json()) as any;
+      expect(list.docs).toHaveLength(1);
+      expect(list.docs[0].name).toBe("a.txt");
+      const full = (await (await h.request(`/api/docs/${list.docs[0].id}`, { headers: json(tok) })).json()) as any;
+      expect(full.text).toBe("hello");
+      expect(full.codes).toHaveLength(1);
+      const pdf = await h.request(`/api/docs/${list.docs[0].id}/pdf`, { headers: json(tok) });
+      expect(pdf.status).toBe(200);
+      expect([...new Uint8Array(await pdf.arrayBuffer())]).toEqual([7, 8]);
+      expect(await (await h.request(`/api/projects/${iter.id}/catalog`, { headers: json(tok) })).json()).toEqual({
+        data: { version: 1, title: "c", devices: [] },
+      });
+
+      // the iterations share the base project's series UUID — the export/import
+      // blob carries it, so an imported line stays one version group
+      const blob = (await (await h.request("/api/export", { headers: json(tok) })).json()) as any;
+      expect(blob.projects.find((p: any) => p.id === pid).series).toBe(pid);
+      expect(blob.projects.find((p: any) => p.id === iter.id).series).toBe(pid);
+      expect(
+        (await h.request("/api/import", { method: "POST", headers: json(tok), body: JSON.stringify(blob) })).status,
+      ).toBe(200);
+      const back = (await (await h.request("/api/projects", { headers: json(tok) })).json()) as any;
+      expect(back.projects.find((p: any) => p.id === iter.id).series).toBe(pid);
+
+      // a further iteration continues the numbering; strangers get 404
+      const iter2 = (await (
+        await h.request(`/api/projects/${pid}/iterate`, { method: "POST", headers: json(tok), body: "{}" })
+      ).json()) as any;
+      expect(iter2.name).toBe("study (v3)");
+      const tok2 = await register(h, "it2@b.de");
+      expect(
+        (await h.request(`/api/projects/${pid}/iterate`, { method: "POST", headers: json(tok2), body: "{}" })).status,
+      ).toBe(404);
+    });
   });
 
   describe("store events (SSE feed)", () => {

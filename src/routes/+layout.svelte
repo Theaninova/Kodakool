@@ -47,7 +47,10 @@
     [
       `:root { color-scheme: light; --font-sans: 'Source Sans 3 Variable', system-ui, sans-serif; --font-serif: 'Source Serif 4 Variable', Georgia, serif; ${vars(prefs.tokens.light)} }`,
       `:root[data-theme='dark'] { color-scheme: dark; ${vars(prefs.tokens.dark)} }`,
-      `body { margin: 0; background: var(--surface); color: var(--on-surface); font-family: var(--font-sans); transition: background 0.2s, color 0.2s; }`,
+      `body { margin: 0; background: var(--surface); color: var(--on-surface); font-family: var(--font-sans); }`,
+      /* no transitions/animations anywhere: kills all CSS transitions/animations in the app
+         (Svelte JS transition directives were removed; generated hover styles included) */
+      `*, *::before, *::after { transition: none !important; animation: none !important; }`,
       `a { color: var(--primary); }`,
       /* shared UI primitives — global so headless-component-rendered elements
          (Bits Dialog pills/overlay/content) are styled too */

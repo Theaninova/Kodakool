@@ -669,7 +669,7 @@ describe("article coding page", () => {
 
     await page.getByRole("button", { name: "Colors" }).click();
     await expect.element(page.getByRole("dialog", { name: "Colors" })).toBeInTheDocument();
-    await expect.element(page.getByLabelText("base color")).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Accent Blue" })).toBeInTheDocument();
 
     await page.getByRole("button", { name: "Close colors" }).click();
     await expect.element(page.getByRole("dialog", { name: "Colors" })).not.toBeInTheDocument();
@@ -821,6 +821,83 @@ describe("article coding page", () => {
         .map((p) => p.getAttribute("d") ?? "")
         .find((d) => d.startsWith("M 41 60"));
     await expect.poll(forkPath).toBe("M 41 60 V 120 H 19 V 140");
+  });
+
+  it("auto-snapshots a version every N codings", async () => {
+    await seedArticle({ project: FOLDER, name: NAME, text: TEXT });
+    await saveLocalCatalog(FOLDER, testInstructions);
+
+    renderArticle();
+    await ready();
+
+    // the versions popup carries the auto-snapshot setting
+    await page.getByRole("button", { name: "versions (0)" }).click();
+    const auto = page.getByRole("spinbutton", { name: "Auto snapshot every N codings (0 disables)" });
+    await expect.element(auto).toBeInTheDocument();
+    await auto.fill("1");
+    // close the popover — its floating wrapper intercepts clicks on the sidebar
+    await userEvent.keyboard("{Escape}");
+
+    // coding with the armed device triggers the automatic `auto` snapshot
+    await page.getByRole("treeitem", { name: "Zitat" }).click();
+    await editor().click({ position: { x: 5, y: 30 } });
+    await expect.element(page.getByRole("button", { name: "versions (1)" })).toBeInTheDocument();
+    await expect.poll(async () => (await getArticle(FOLDER, NAME))!.versions[0]?.label).toBe("auto");
+
+    // pin the setting OFF (the shipped default of 30 would auto-snapshot later specs)
+    localStorage.setItem("luci-snap-every", "0");
+  });
+
+  it("opens CodeMirror's find panel on Ctrl+F", async () => {
+    await seedArticle({ project: FOLDER, name: NAME, text: TEXT });
+    renderArticle();
+    await ready();
+
+    await editor().click();
+    await userEvent.keyboard("{Control>}{f}{/Control}");
+    await expect.poll(() => document.querySelector(".cm-panel.cm-search") !== null).toBe(true);
+    await expect
+      .element(document.querySelector('.cm-textfield[name="search"]') as HTMLInputElement)
+      .toBeInTheDocument();
+    // the Coding tab is readOnly → the replace row is not rendered at all
+    expect(document.querySelector('.cm-search [name="replace"]')).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => document.querySelector(".cm-panel.cm-search") === null).toBe(true);
+
+    // the Edit tab is editable → a freshly opened panel has the replace row
+    // (the panel's DOM is built at open time, so it must be closed first)
+    await page.getByRole("tab", { name: "Edit" }).click();
+    await editor().click();
+    await userEvent.keyboard("{Control>}{f}{/Control}");
+    await expect.element(page.getByRole("textbox", { name: "Replace" })).toBeInTheDocument();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => document.querySelector(".cm-panel.cm-search") === null).toBe(true);
+  });
+
+  it("creates a project iteration from the sidebar", async () => {
+    await seedArticle({ project: FOLDER, name: NAME, text: TEXT, entries: [quoteEntry] });
+    await saveLocalCatalog(FOLDER, testInstructions);
+
+    renderArticle();
+    await ready();
+
+    await page.getByRole("button", { name: "New iteration" }).click();
+
+    // an iteration is internally a full new project in the same series
+    await expect.poll(async () => (await listFolders()).sort()).toEqual([FOLDER, `${FOLDER} (v2)`].sort());
+    // the iteration line rides below the project selector
+    await expect.element(page.getByRole("button", { name: "Iteration v2" })).toBeInTheDocument();
+    // …and the iteration is NOT a separate entry in the project selector
+    await page.getByRole("button", { name: "Switch project" }).click();
+    await expect.element(page.getByRole("option", { name: "New project" })).toBeInTheDocument();
+    await expect.element(page.getByRole("option", { name: `${FOLDER} (v2)` })).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    // the copy carries the document, its coding entries and the catalog
+    const iter = await getArticle(`${FOLDER} (v2)`, NAME);
+    expect(iter?.text).toBe(TEXT);
+    await expect.poll(async () => (await readCodes(iter?.id ?? "")).length).toBe(1);
+    await expect.poll(async () => (await getLocalCatalog(`${FOLDER} (v2)`))?.title).toBe("Test catalog");
   });
 
   it("renames the document and follows to the new url", async () => {
@@ -1261,8 +1338,14 @@ describe("article coding page", () => {
     renderArticle();
     await ready();
 
-    await expect.element(page.getByRole("button", { name: "Export", exact: true })).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Export..." })).toBeInTheDocument();
     await expect.element(page.getByTitle("Import a project JSON export")).toBeInTheDocument();
+
+    // the Export pill brings up a context menu of export formats instead of downloading
+    await page.getByRole("button", { name: "Export..." }).click();
+    await expect.element(page.getByRole("menuitem", { name: "Backup (.json)" })).toBeInTheDocument();
+    await expect.element(page.getByRole("menuitem", { name: "Export XLSX" })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
 
     const dump = JSON.stringify(await exportDatabase());
     await resetArticles();
@@ -1527,7 +1610,7 @@ describe("article coding page", () => {
     expect(document.querySelectorAll(".pdfspan").length).toBeGreaterThan(0);
     expect(document.querySelector(".cm-content")).toBe(null);
     // no edit affordance at all
-    expect(document.querySelectorAll('[role="tab"]').length).toBe(3);
+    expect(document.querySelectorAll('[role="tab"]').length).toBe(2);
 
     // typing does nothing: the text layer is not an input
     await page.getByText("Hello coding world.").first().click();
@@ -1732,89 +1815,27 @@ describe("article coding page", () => {
     await expect.poll(async () => (await readCodes(id)).some((e) => e.note === "selected note")).toBe(true);
   });
 
-  it("lists the coded segments with a diagram in the Analysis tab", async () => {
-    await seedArticle({ project: FOLDER, name: NAME, text: TEXT, entries: [quoteEntry] });
-
-    renderArticle();
-    await ready();
-
-    await page.getByRole("tab", { name: "Analysis" }).click();
-    await expect.element(page.getByRole("img", { name: /Coding diagram/ })).toBeInTheDocument();
-    // the single entry: one proportional stripe + one list row carrying tag, excerpt + device
-    await expect.poll(() => document.querySelectorAll(".astripe").length).toBe(1);
-    const row = page.getByRole("listitem").filter({ hasText: "Zitat" });
-    await expect.element(row).toBeInTheDocument();
-    await expect.element(page.getByText("Zitat", { exact: true }).first()).toBeInTheDocument();
-  });
-
-  it("deletes a coded segment from the Analysis list", async () => {
+  it("clicking a mark's tag with another device armed replaces its device", async () => {
     const id = await seedArticle({ project: FOLDER, name: NAME, text: TEXT, entries: [quoteEntry] });
 
     renderArticle();
     await ready();
+    await expect.poll(() => document.querySelectorAll(".cm-tag").length).toBe(1);
 
-    await page.getByRole("tab", { name: "Analysis" }).click();
-    await expect.poll(() => document.querySelectorAll(".arow").length).toBe(1);
-    await page.getByRole("button", { name: /Delete segment/ }).click();
+    // arm a DIFFERENT device, then click the existing entry's chip (no selection)
+    await page.getByRole("treeitem", { name: "Kommentar" }).click();
+    (document.querySelector(".cm-tag") as HTMLElement).dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
 
-    await expect.poll(async () => (await readCodes(id)).length).toBe(0);
-    await expect.poll(() => document.querySelectorAll(".astripe").length).toBe(0);
-    await expect.element(page.getByText("No coded segments yet")).toBeInTheDocument();
-  });
-
-  it("keeps the diagram a fixed height when segments overlap", async () => {
-    const many: CodeEntry[] = Array.from({ length: 12 }, (_, i) => ({
-      uid: crypto.randomUUID(),
-      device: DEVICE_QUOTE,
-      line: 1,
-      range: [0, 4 + i],
-      excerpt: TEXT.slice(0, 4 + i),
-    }));
-    await seedArticle({ project: FOLDER, name: NAME, text: TEXT, entries: many });
-
-    renderArticle();
-    await ready();
-
-    await page.getByRole("tab", { name: "Analysis" }).click();
-    await expect.poll(() => document.querySelectorAll(".astripe").length).toBe(12);
-    // lanes wrap, so the diagram never grows tall enough to squeeze the list out
-    const diag = document.querySelector(".adiag") as HTMLElement | null;
-    expect(diag).toBeTruthy();
-    expect(parseFloat(diag!.style.height)).toBeLessThanOrEqual(100);
-    await expect.element(page.getByRole("listitem").first()).toBeInTheDocument();
-  });
-
-  it("returns from the Analysis tab with the same editor mounted", async () => {
-    await seedArticle({ project: FOLDER, name: NAME, text: TEXT, entries: [quoteEntry] });
-
-    renderArticle();
-    await ready();
-    await expect.poll(() => document.querySelectorAll(".cm-underline").length).toBeGreaterThan(0);
-
-    await page.getByRole("tab", { name: "Analysis" }).click();
-    await expect.poll(() => document.querySelectorAll(".arow").length).toBe(1);
-    // the editor steps out of the layout, it is never unmounted
-    expect(document.querySelector(".editor")?.classList.contains("hidden")).toBe(true);
-
-    await page.getByRole("tab", { name: "Coding" }).click();
-    await expect.poll(() => document.querySelector(".editor")?.classList.contains("hidden")).toBe(false);
-    // CodeMirror's own DOM is back — the body and its marks are rendered again
-    await expect.poll(() => document.querySelector(".cm-content")?.textContent).toContain("Zitat");
-    await expect.poll(() => document.querySelectorAll(".cm-underline").length).toBeGreaterThan(0);
-  });
-
-  it("jumps from an Analysis row to its segment in the Coding tab", async () => {
-    await seedArticle({ project: FOLDER, name: NAME, text: TEXT, entries: [quoteEntry] });
-
-    renderArticle();
-    await ready();
-
-    await page.getByRole("tab", { name: "Analysis" }).click();
-    await expect.poll(() => document.querySelectorAll(".arow").length).toBe(1);
-    await page.getByRole("button", { name: /Open segment .* Coding tab/ }).click();
-
-    await expect.element(page.getByRole("tab", { name: "Coding" })).toHaveAttribute("aria-selected", "true");
-    await expect.poll(() => document.querySelector(".cm-content")?.textContent).toContain("Zitat");
+    // the entry is RE-CODED: still one entry, now carrying Kommentar — no second mark
+    await expect.poll(async () => (await readCodes(id)).map((e) => e.device)).toEqual([DEVICE_COMMENT]);
+    await expect.poll(() => treeCount("Kommentar")).toBe("1");
+    await expect.poll(() => document.querySelectorAll(".cm-tag").length).toBe(1);
+    // the surviving chip is still clickable: recoding with Zitat flips the span back
+    await page.getByRole("treeitem", { name: "Zitat" }).click();
+    (document.querySelector(".cm-tag") as HTMLElement).dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await expect.poll(async () => (await readCodes(id)).map((e) => e.device)).toEqual([DEVICE_QUOTE]);
+    await expect.poll(() => treeCount("Kommentar")).toBe("");
+    await expect.poll(() => treeCount("Zitat")).toBe("1");
   });
 
   it("folds and unfolds catalog subtrees with an animated caret", async () => {
@@ -1851,7 +1872,7 @@ describe("article coding page", () => {
     renderArticle();
     // no stored bytes → fallback notice instead of a surface; still no edit affordance
     await expect.element(page.getByText("no stored PDF")).toBeInTheDocument();
-    expect(document.querySelectorAll('[role="tab"]').length).toBe(3);
+    expect(document.querySelectorAll('[role="tab"]').length).toBe(2);
   });
 
   it("uploads a PDF as a read-only extracted-text article", async () => {
@@ -1880,10 +1901,15 @@ describe("article coding page", () => {
     await ready();
 
     await expect.element(page.getByRole("button", { name: "Download files" })).toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: "JSON", exact: true })).toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: ".qdc" })).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Export catalog" })).toBeInTheDocument();
     await expect.element(page.getByTitle("Import frame devices from .json or .qdc")).toBeInTheDocument();
     expect(document.querySelector(".upfolder")).toBeTruthy();
+
+    // the catalog's Export... pill opens a menu of the two export formats
+    await page.getByRole("button", { name: "Export catalog" }).click();
+    await expect.element(page.getByRole("menuitem", { name: "Export JSON" })).toBeInTheDocument();
+    await expect.element(page.getByRole("menuitem", { name: "Export .qdc" })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
 
     // the picker lists this project's documents with a select-all toggle
     await page.getByRole("button", { name: "Download files" }).click();
@@ -1940,11 +1966,7 @@ describe("minimap", () => {
     // the Coding tab shows the editor → the minimap rides beside it
     await expect.poll(minimapCount).toBe(1);
 
-    // the Analysis tab has no editor → the strip collapses with it
-    await page.getByRole("tab", { name: "Analysis" }).click();
-    await expect.poll(minimapCount).toBe(0);
-
-    await page.getByRole("tab", { name: "Coding" }).click();
+    await page.getByRole("tab", { name: "Edit" }).click();
     await expect.poll(minimapCount).toBe(1);
   });
 

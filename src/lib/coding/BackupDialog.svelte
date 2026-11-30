@@ -1,11 +1,12 @@
 <script lang="ts">
   import { Dialog } from "bits-ui";
   import "material-symbols/rounded.css";
-  import { BACKUP_DEFAULT, type BackupPrefs } from "$lib/coding/backup.svelte";
+  import type { BackupPrefs } from "$lib/coding/backup.svelte";
 
   /**
-   * The coding bar's backup pill + dialog: how many newly coded entries trigger
-   * an automatic project backup (JSON download); 0 disables the feature.
+   * The sidebar's backup pill + dialog (next to the database Export/Import):
+   * how many newly coded entries make the app create a new project iteration
+   * (a full copy of the project); 0 disables the feature.
    */
   let { prefs }: { prefs: BackupPrefs } = $props();
 
@@ -18,17 +19,17 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Trigger class="pill" title="Automatic project backup settings">
+  <Dialog.Trigger class="bkbtn" title="Automatic project iteration settings">
     <span class="material-symbols-rounded" aria-hidden="true">settings_backup_restore</span>Backup
   </Dialog.Trigger>
   <Dialog.Overlay class="dlg-overlay" />
   <Dialog.Content class="dlg dlg-backup" aria-label="Auto backup settings">
     <p class="bkhint">
-      Every <b>{BACKUP_DEFAULT}</b> newly coded entries the app downloads a backup of the current project (JSON)
-      automatically. Set <b>0</b> to disable this.
+      Every few newly coded entries the app copies the current project into a new
+      <b>project iteration</b> — a full copy shown as a version under the project selector. Set <b>0</b> to disable this.
     </p>
     <div class="bkrow">
-      <label class="bklabel" for="bkcount">Auto backup every</label>
+      <label class="bklabel" for="bkcount">New iteration every</label>
       <input
         id="bkcount"
         class="bkinput"
@@ -37,7 +38,7 @@
         max="100000"
         step="1"
         bind:value={draft}
-        aria-label="Auto backup every N codings (0 disables)"
+        aria-label="Create a project iteration every N codings (0 disables)"
       />
       <span class="bkunit">codings</span>
     </div>
@@ -68,6 +69,29 @@
     border-radius: 12px;
     background: var(--surface, white);
     color: var(--on-surface, #1c1b1f);
+  }
+  /* compact sidebar pill (the `.dbbtn` look): the trigger button is rendered by
+     Bits, so it carries no component scope class — every selector is fully
+     :global (nested selectors under :global() would be scoped to this component) */
+  :global(.bkbtn) {
+    font: inherit;
+    font-size: 0.7rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.2rem 0.55rem;
+    border: 1px solid var(--outline, #888);
+    border-radius: 999px;
+    background: var(--surface, white);
+    color: var(--on-surface-variant, #666);
+    cursor: pointer;
+  }
+  :global(.bkbtn .material-symbols-rounded) {
+    font-size: 0.95rem;
+  }
+  :global(.bkbtn:hover) {
+    color: var(--primary, #6750a4);
+    border-color: var(--primary, #6750a4);
   }
   .bkhint {
     font-size: 0.85rem;

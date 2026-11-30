@@ -38,7 +38,7 @@ async function ctx(): Promise<Ctx> {
 /* ----- tree listeners (the watch* replacement: mutations notify, no live query) ----- */
 
 type ArticlesCb = (list: RemoteDocSummary[]) => void;
-type ProjectsCb = (names: string[]) => void;
+type ProjectsCb = (projects: RemoteProject[]) => void;
 const articleListeners = new Set<{ cb: ArticlesCb; project: string | null }>();
 const projectListeners = new Set<ProjectsCb>();
 const subListeners = new Set<() => void>();
@@ -47,7 +47,7 @@ const subListeners = new Set<() => void>();
 export async function refreshLocalTree(): Promise<void> {
   const { api, token } = await ctx();
   const projects = await api.projects(token);
-  for (const cb of projectListeners) cb(projects.map((p) => p.name));
+  for (const cb of projectListeners) cb(projects);
   for (const l of subListeners) l();
   for (const l of articleListeners) {
     const target = l.project === null ? projects : projects.filter((p) => p.name === l.project);
@@ -134,6 +134,16 @@ export async function renameFolder(name: string, next: string): Promise<void> {
   if (!p) throw new Error(`project "${name}" not found`);
   await api.renameProject(token, p.id, next);
   void refreshLocalTree().catch(() => undefined);
+}
+
+/** copy a project into a new iteration of its series (server-side deep copy) */
+export async function iterateProject(name: string): Promise<RemoteProject> {
+  const { api, token } = await ctx();
+  const p = await projectByName(api, token, name);
+  if (!p) throw new Error(`project "${name}" not found`);
+  const iter = await api.iterateProject(token, p.id);
+  void refreshLocalTree().catch(() => undefined);
+  return iter;
 }
 
 async function projectByName(api: RemoteApi, token: string, name: string): Promise<RemoteProject | null> {
